@@ -21,12 +21,24 @@ export default function ActivityTimeline({ events, zone, people, categories, onM
                   <PersonAvatar person={e.actor || { name: "?" }} size={28} />
                   <div className="task-activity-body">
                     <p>
-                      <strong>{e.actor?.name || tr("Система")}</strong> · {eventLabels[e.event_type] || tr("Зміна завдання")}
+                      <strong>{e.actor?.name || tr("Система")}</strong> · {e.event_type === "COMMENT_ADDED" && e.metadata?.reply_to ? tr("Відповідь на коментар") : eventLabels[e.event_type] || tr("Зміна завдання")}
                       {e.metadata?.reason && !e.metadata?.text && <span className="tk-muted"> · {eventReason(e.metadata.reason)}</span>}
                       {e.metadata?.file?.name && <span className="tk-muted"> · {e.metadata.file.name}</span>}
+                      {e.metadata?.item?.text && e.event_type !== "CHECKLIST_ITEM_EDITED" && <span className="tk-muted"> · {e.metadata.item.text}</span>}
                       <time dateTime={e.created_at}>{instantLabel(e.created_at, zone)}</time>
                     </p>
                     {e.metadata?.text && <blockquote className="task-activity-comment">{e.metadata.text}</blockquote>}
+                    {e.event_type === "COMMENT_ADDED" && e.metadata?.deleted && <p className="tk-muted task-activity-comment">{tr("Коментар видалено")}</p>}
+                    {e.event_type === "CHECKLIST_ITEM_EDITED" && (
+                      <dl className="task-activity-changes">
+                        <div>
+                          <dt>{tr("Пункт чек-листа")}</dt>
+                          <dd>
+                            <s>{e.metadata.old_text}</s> → <b>{e.metadata.new_text}</b>
+                          </dd>
+                        </div>
+                      </dl>
+                    )}
                     {changes.length > 0 && (
                       <dl className="task-activity-changes">
                         {changes.map((c) => (

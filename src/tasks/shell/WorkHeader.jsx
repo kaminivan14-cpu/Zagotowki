@@ -6,9 +6,10 @@ import TasksPopover from "../components/ui/TasksPopover";
 import TasksBackButton from "../components/ui/TasksBackButton";
 import PersonAvatar from "../employees/PersonAvatar";
 import { roleName } from "../admin/labels";
+import { canOpenAdminPanel } from "./navigation";
 import NotificationCenter from "../notifications/NotificationCenter";
-// Single compact header (РБ-001): language, module identity, notifications, admin entry, settings,
-// account menu with module switch and logout. Nothing from the previous two bars was dropped.
+// Single compact header (РБ-001): module identity, language, notifications and the account menu (admin panel,
+// personal settings, deleted tasks, logout). Every destination appears exactly once.
 export default function WorkHeader({
   employee,
   capabilities,
@@ -24,17 +25,20 @@ export default function WorkHeader({
   onCreate,
   canCreate,
 }) {
-  const admin = capabilities.includes("tasks.admin");
+  const admin = canOpenAdminPanel(capabilities);
   return (
     <header className="work-header">
-      <TasksBackButton onBack={onModules} label={tr("Модулі")} className="work-back" />
+      <TasksBackButton
+        onBack={onModules}
+        label={tr("Модулі")}
+        className="work-back"
+      />
       <div className="work-brand">
         <span className="work-logo" aria-hidden="true">
           <TasksIcon name="work" size={18} />
         </span>
         <div className="work-brand-text">
           <h1>{tr("Робота")}</h1>
-          <small>ALKI</small>
         </div>
       </div>
       <div className="work-header-actions">
@@ -56,22 +60,7 @@ export default function WorkHeader({
           onOpenTask={onOpenTask}
           run={run}
         />
-        {admin && (
-          <TasksButton
-            variant={screen === "settings" ? "primary" : "ghost"}
-            size="sm"
-            icon="admin"
-            aria-pressed={screen === "settings"}
-            onClick={() => onNavigate("settings")}
-            className="work-admin-button"
-            title={tr("Адмін панель")}
-          >
-            <span className="work-admin-label">{tr("Адмін панель")}</span>
-          </TasksButton>
-        )}
-        <TasksButton variant="ghost" size="sm" icon="settings" iconOnly onClick={onSettings} title={tr("Налаштування")}>
-          {tr("Налаштування")}
-        </TasksButton>
+        <span className="work-header-divider" aria-hidden="true" />
         <TasksPopover
           align="end"
           label={tr("Обліковий запис")}
@@ -86,35 +75,63 @@ export default function WorkHeader({
           panelClassName="work-account-panel"
         >
           <>
-              <div className="work-account-identity">
-                <PersonAvatar person={employee} size={36} />
-                <div>
-                  <strong>{employee.name}</strong>
-                  <small>{roleName(employee.role)}</small>
-                </div>
+            <div className="work-account-identity">
+              <PersonAvatar person={employee} size={36} />
+              <div>
+                <strong>{employee.name}</strong>
+                <small>{roleName(employee.role)}</small>
               </div>
-              <div className="tk-menu-sep" />
-              <button type="button" className="tk-menu-item" data-popover-close onClick={onSettings}>
-                <TasksIcon name="settings" size={16} />
-                <span>{tr("Налаштування")}</span>
+            </div>
+            <div className="tk-menu-sep" />
+            {/* Admin panel, personal settings and the trash: one place, the account menu (each item once). */}
+            {admin && (
+              <button
+                type="button"
+                className={`tk-menu-item ${screen === "settings" ? "is-current" : ""}`.trim()}
+                aria-current={screen === "settings" ? "page" : undefined}
+                data-popover-close
+                onClick={() => onNavigate("settings")}
+              >
+                <TasksIcon name="admin" size={16} />
+                <span>{tr("Адмін панель")}</span>
               </button>
-              {admin && (
-                <button type="button" className="tk-menu-item" data-popover-close onClick={() => onNavigate("settings")}>
-                  <TasksIcon name="admin" size={16} />
-                  <span>{tr("Адмін панель")}</span>
-                </button>
-              )}
-              {/* TODO: Disabled because «Модулі» is now a visible header button (TasksBackButton); kept for reference.
+            )}
+            <button
+              type="button"
+              className="tk-menu-item"
+              data-popover-close
+              onClick={onSettings}
+            >
+              <TasksIcon name="settings" size={16} />
+              <span>{tr("Налаштування")}</span>
+            </button>
+            {/* РБ-020: the trash lists the caller's own deletions (Director / Administrator: all); the server filters. */}
+            <button
+              type="button"
+              className="tk-menu-item"
+              data-popover-close
+              onClick={() => onNavigate("trash")}
+            >
+              <TasksIcon name="trash" size={16} />
+              <span>{tr("Видалені завдання")}</span>
+            </button>
+            <div className="tk-menu-sep" />
+            {/* TODO: Disabled because «Модулі» is now a visible header button (TasksBackButton); kept for reference.
               {onModules && (
                 <button type="button" className="tk-menu-item" data-popover-close onClick={onModules}>
                   <TasksIcon name="modules" size={16} />
                   <span>{tr("Модулі")}</span>
                 </button>
               )} */}
-              <button type="button" className="tk-menu-item tk-menu-danger" data-popover-close onClick={onSignOut}>
-                <TasksIcon name="logout" size={16} />
-                <span>{tr("Вийти")}</span>
-              </button>
+            <button
+              type="button"
+              className="tk-menu-item tk-menu-danger"
+              data-popover-close
+              onClick={onSignOut}
+            >
+              <TasksIcon name="logout" size={16} />
+              <span>{tr("Вийти")}</span>
+            </button>
           </>
         </TasksPopover>
       </div>

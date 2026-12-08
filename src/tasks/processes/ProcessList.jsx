@@ -5,6 +5,7 @@ import { isFinished, processProgress } from "./model";
 import { assignmentName, responsiblePosition } from "./model";
 import { P } from "./labels";
 import TasksButton from "../components/ui/TasksButton";
+import TasksDropdownMenu from "../components/ui/TasksDropdownMenu";
 function instanceStatus(i) {
   if (isFinished(i))
     return i.tasks.every((t) => t.status === "completed")
@@ -182,6 +183,41 @@ export default function ProcessList({
             tr("Статус"),
             P.actions,
           ];
+  // Shared by the table and the cards, so both views show the same values.
+  const categoryName = (r) =>
+      directory.categories.find((c) => c.id === r.doc.category_id)?.name ||
+      tr("Без категорії"),
+    ownerName = (r) =>
+      r.latest && responsiblePosition(r.doc)
+        ? assignmentName(responsiblePosition(r.doc), r.doc)
+        : directory.employees.find(
+            (e) => e.id === (r.owner_employee_id || r.doc.owner_employee_id),
+          )?.name || null,
+    templateState = (r) =>
+      r.active === false
+        ? "archived"
+        : r.latest.status === "draft"
+          ? "draft"
+          : "published",
+    templateStates = {
+      archived: tr("Архівний"),
+      draft: tr("Чернетка"),
+      published: tr("Активний"),
+    },
+    launchLabel = (r) =>
+      r.doc.launch_type === "automatic" ? tr("⚙ Автоматично") : tr("▷ Вручну"),
+    taskCount = (r) => r.doc.stages.reduce((n, s) => n + s.tasks.length, 0),
+    updated = (r) =>
+      dateLabel(
+        (r.latest.updated_at || r.latest.created_at || "").slice(0, 10),
+      ),
+    days = (r, end) =>
+      end
+        ? Math.max(
+            0,
+            Math.ceil((new Date(end) - new Date(r.starts_on)) / 86400000),
+          )
+        : 0;
   const launch = (r) =>
     setLaunch({
       version_id: r.published.id,
@@ -194,6 +230,7 @@ export default function ProcessList({
     <div className="process-row-actions">
       <TasksButton
         type="button"
+        size="sm"
         onClick={() =>
           setInstance(
             r.latest ? { ...r, template: true, version_id: r.latest.id } : r,
@@ -206,6 +243,9 @@ export default function ProcessList({
         <>
           <TasksButton
             type="submit"
+            size="sm"
+            variant="primary"
+            icon="play"
             title={!r.published ? tr("Немає опублікованої версії.") : undefined}
             disabled={
               r.active === false ||
@@ -215,18 +255,17 @@ export default function ProcessList({
             }
             onClick={() => launch(r)}
           >
-            {tr("▷ Запустити")}
+            {tr("Запустити")}
           </TasksButton>
           {canManage && (
-            <details>
-              <summary aria-label={tr("Дії: {name}", { name: r.name })}>
-                ⋮
-              </summary>
-              <div className="process-options">
-                <TasksButton
-                  type="submit"
-                  disabled={busy}
-                  onClick={async () => {
+            <TasksDropdownMenu
+              label={tr("Дії: {name}", { name: r.name })}
+              items={[
+                {
+                  label: tr("Редагувати"),
+                  icon: "edit",
+                  disabled: busy,
+                  onSelect: async () => {
                     if (r.latest.status === "draft") setEditor(r.latest);
                     else {
                       const result = await run("process_version", {
@@ -240,14 +279,13 @@ export default function ProcessList({
                           status: "draft",
                         });
                     }
-                  }}
-                >
-                  {tr("Редагувати")}
-                </TasksButton>
-                <TasksButton
-                  type="submit"
-                  disabled={busy}
-                  onClick={async () => {
+                  },
+                },
+                {
+                  label: tr("Дублювати"),
+                  icon: "copy",
+                  disabled: busy,
+                  onSelect: async () => {
                     const result = await run("process_duplicate", {
                       version_id: r.latest.id,
                     });
@@ -258,14 +296,14 @@ export default function ProcessList({
                         definition: structuredClone(r.doc),
                         status: "draft",
                       });
-                  }}
-                >
-                  {tr("Дублювати")}
-                </TasksButton>
-                <TasksButton
-                  type="submit"
-                  disabled={busy || r.active === false}
-                  onClick={() => {
+                  },
+                },
+                {
+                  label: tr("Архівувати"),
+                  icon: "archive",
+                  danger: true,
+                  disabled: busy || r.active === false,
+                  onSelect: () => {
                     if (
                       window.confirm(
                         tr(
@@ -274,17 +312,111 @@ export default function ProcessList({
                       )
                     )
                       run("process_archive", { template_id: r.id });
-                  }}
-                >
-                  {tr("Архівувати")}
-                </TasksButton>
-              </div>
-            </details>
+                  },
+                },
+              ]}
+            />
           )}
         </>
       )}
     </div>
   );
+  // Card view (owner request 2026-11-30 «make better design for cards»): a real card instead of a restyled table
+  // row — title with status, category / launch chips, the goal, labelled facts and the actions pinned to the bottom.
+  // Plain divs, not <header>/<footer>: App.css styles every <header> as the old dark top bar.
+  const card = (r) => {
+    const end = finished(r),
+      owner = ownerName(r),
+      state = r.latest ? templateState(r) : instanceStatus(r),
+      progress = processProgress(r.tasks || []),
+      titleId = `process-card-${tab}-${r.id}`,
+      goal = r.latest ? r.doc.goal || r.doc.description : "";
+    const facts = r.latest
+      ? [
+          [tr("Відповідальний"), owner],
+          [P.stages, r.doc.stages.length],
+          [P.tasks, taskCount(r)],
+          [P.updated, updated(r)],
+        ]
+      : [
+          [tr("Відповідальний"), owner],
+          [tr("Дата початку"), dateLabel(r.starts_on)],
+          ...(tab === "active"
+            ? [[tr("Дедлайн"), r.deadline ? dateLabel(r.deadline) : "—"]]
+            : [
+                [tr("Дата завершення"), dateLabel(end?.slice(0, 10))],
+                [tr("Тривалість"), `${days(r, end)} ${tr("дн.")}`],
+                [
+                  tr("Оцінка"),
+                  r.rating == null ? (
+                    "—"
+                  ) : (
+                    <>
+                      <span className="process-rating" aria-hidden="true">
+                        ★
+                      </span>{" "}
+                      {r.rating}
+                    </>
+                  ),
+                ],
+              ]),
+        ];
+    return (
+      <li key={r.id}>
+        <article className="process-card" aria-labelledby={titleId}>
+          <div className="process-card-head">
+            <span className="process-card-icon" aria-hidden="true">
+              ▤
+            </span>
+            <div className="process-card-title">
+              <h4 id={titleId}>{r.name}</h4>
+              {!r.latest && r.doc.name && r.doc.name !== r.name && (
+                <small>{r.doc.name}</small>
+              )}
+            </div>
+            <span className={`process-badge status-${state}`}>
+              {r.latest ? templateStates[state] : statuses[state]}
+            </span>
+          </div>
+          <div className="process-card-chips">
+            <span
+              className={`process-category category-${(r.doc.category_id || 0) % 7}`}
+            >
+              {categoryName(r)}
+            </span>
+            {r.latest && (
+              <span className="process-badge process-launch-type">
+                {launchLabel(r)}
+              </span>
+            )}
+          </div>
+          {r.latest && (
+            <p className={`process-card-goal ${goal ? "" : "is-empty"}`.trim()}>
+              {goal || tr("Без опису")}
+            </p>
+          )}
+          {tab === "active" && (
+            <div className="process-card-progress">
+              <span>{tr("Прогрес")}</span>
+              <strong>{progress}%</strong>
+              <progress max="100" value={progress} aria-label={tr("Прогрес")} />
+            </div>
+          )}
+          <dl className="process-card-facts">
+            {facts.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd className={value == null ? "is-empty" : undefined}>
+                  {value ?? P.none}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <div className="process-card-foot">{actions(r)}</div>
+        </article>
+      </li>
+    );
+  };
   return (
     <>
       <div className="process-filters">
@@ -378,155 +510,140 @@ export default function ProcessList({
                 : tr("За оновленням")}
           </option>
         </select>
-        <TasksButton
-          type="submit"
-          aria-label={tr("Список")}
-          aria-pressed={!grid}
-          onClick={() => setGrid(false)}
-        >
-          ☷
-        </TasksButton>
-        <TasksButton
-          type="submit"
-          aria-label={tr("Картки")}
-          aria-pressed={grid}
-          onClick={() => setGrid(true)}
-        >
-          ▦
-        </TasksButton>
+        <span className="process-view-toggle" role="group" aria-label={tr("Вид")}>
+          <TasksButton
+            type="submit"
+            size="sm"
+            icon="list"
+            iconOnly
+            aria-label={tr("Список")}
+            title={tr("Список")}
+            aria-pressed={!grid}
+            onClick={() => setGrid(false)}
+          >
+            {tr("Список")}
+          </TasksButton>
+          <TasksButton
+            type="submit"
+            size="sm"
+            icon="grid"
+            iconOnly
+            aria-label={tr("Картки")}
+            title={tr("Картки")}
+            aria-pressed={grid}
+            onClick={() => setGrid(true)}
+          >
+            {tr("Картки")}
+          </TasksButton>
+        </span>
       </div>
-      <div
-        className={`admin-table-wrap ${grid ? "process-grid-view" : ""}`}
-        role="region"
-        aria-label={P.title}
-        tabIndex={0}
-      >
-        <table className="process-list" data-view={tab}>
-          <thead>
-            <tr>
-              {headers.map((x) => (
-                <th key={x}>{x}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, index) => {
-              const end = finished(r),
-                progress = processProgress(r.tasks || []);
-              return (
-                <tr key={r.id} className="process-summary">
-                  <td>{index + 1}</td>
-                  <td>
-                    <h4>
-                      <span className="process-icon">▤</span>
-                      {r.name}
-                    </h4>
-                    <small>
-                      {r.latest
-                        ? r.active === false
-                          ? tr("Архівний")
-                          : r.latest.status === "draft"
-                            ? tr("Чернетка")
-                            : tr("Активний")
-                        : r.doc.name}
-                    </small>
-                  </td>
-                  <td>
-                    <span
-                      className={`process-category category-${(r.doc.category_id || 0) % 7}`}
-                    >
-                      {directory.categories.find(
-                        (c) => c.id === r.doc.category_id,
-                      )?.name || tr("Без категорії")}
-                    </span>
-                  </td>
-                  {tab === "templates" && (
+      {grid ? (
+        <div className="process-grid-view" role="region" aria-label={P.title}>
+          {rows.length ? (
+            <ul className="process-cards">{rows.map(card)}</ul>
+          ) : (
+            <p>{P.empty}</p>
+          )}
+        </div>
+      ) : (
+        <div
+          className="admin-table-wrap"
+          role="region"
+          aria-label={P.title}
+          tabIndex={0}
+        >
+          <table className="process-list" data-view={tab}>
+            <thead>
+              <tr>
+                {headers.map((x) => (
+                  <th key={x}>{x}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, index) => {
+                const end = finished(r),
+                  progress = processProgress(r.tasks || []);
+                return (
+                  <tr key={r.id} className="process-summary">
+                    <td>{index + 1}</td>
                     <td>
-                      <span className="process-badge status-active">
-                        {r.doc.launch_type === "automatic"
-                          ? tr("⚙ Автоматично")
-                          : tr("▷ Вручну")}
+                      <h4>
+                        <span className="process-icon">▤</span>
+                        {r.name}
+                      </h4>
+                      <small>
+                        {r.latest
+                          ? templateStates[templateState(r)]
+                          : r.doc.name}
+                      </small>
+                    </td>
+                    <td>
+                      <span
+                        className={`process-category category-${(r.doc.category_id || 0) % 7}`}
+                      >
+                        {categoryName(r)}
                       </span>
                     </td>
-                  )}
-                  <td>
-                    {r.latest && responsiblePosition(r.doc)
-                      ? assignmentName(responsiblePosition(r.doc), r.doc)
-                      : directory.employees.find(
-                          (e) =>
-                            e.id ===
-                            (r.owner_employee_id || r.doc.owner_employee_id),
-                        )?.name || P.none}
-                  </td>
-                  {tab === "templates" ? (
-                    <>
-                      <td>{r.doc.goal || r.doc.description || "—"}</td>
-                      <td>{r.doc.stages.length}</td>
+                    {tab === "templates" && (
                       <td>
-                        {r.doc.stages.reduce((n, s) => n + s.tasks.length, 0)}
-                      </td>
-                      <td>
-                        {dateLabel(
-                          (
-                            r.latest.updated_at ||
-                            r.latest.created_at ||
-                            ""
-                          ).slice(0, 10),
-                        )}
-                      </td>
-                    </>
-                  ) : (
-                    <>
-                      <td>{dateLabel(r.starts_on)}</td>
-                      <td>
-                        {tab === "done"
-                          ? dateLabel(end?.slice(0, 10))
-                          : r.deadline
-                            ? dateLabel(r.deadline)
-                            : "—"}
-                      </td>
-                      {tab === "active" ? (
-                        <td>
-                          <span>{progress}%</span>
-                          <progress max="100" value={progress} />
-                        </td>
-                      ) : (
-                        <>
-                          <td>
-                            {end
-                              ? Math.max(
-                                  0,
-                                  Math.ceil(
-                                    (new Date(end) - new Date(r.starts_on)) /
-                                      86400000,
-                                  ),
-                                )
-                              : 0}{" "}
-                            {tr("дн.")}
-                          </td>
-                          <td>
-                            <span className="process-rating">★</span>{" "}
-                            {r.rating ?? "—"}
-                          </td>
-                        </>
-                      )}
-                      <td>
-                        <span
-                          className={`process-badge status-${instanceStatus(r)}`}
-                        >
-                          {statuses[instanceStatus(r)]}
+                        <span className="process-badge status-active">
+                          {launchLabel(r)}
                         </span>
                       </td>
-                    </>
-                  )}
-                  <td>{actions(r)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {!rows.length && <p>{P.empty}</p>}
-      </div>
+                    )}
+                    <td>{ownerName(r) || P.none}</td>
+                    {tab === "templates" ? (
+                      <>
+                        <td>{r.doc.goal || r.doc.description || "—"}</td>
+                        <td>{r.doc.stages.length}</td>
+                        <td>{taskCount(r)}</td>
+                        <td>{updated(r)}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td>{dateLabel(r.starts_on)}</td>
+                        <td>
+                          {tab === "done"
+                            ? dateLabel(end?.slice(0, 10))
+                            : r.deadline
+                              ? dateLabel(r.deadline)
+                              : "—"}
+                        </td>
+                        {tab === "active" ? (
+                          <td>
+                            <span>{progress}%</span>
+                            <progress max="100" value={progress} />
+                          </td>
+                        ) : (
+                          <>
+                            <td>
+                              {days(r, end)} {tr("дн.")}
+                            </td>
+                            <td>
+                              <span className="process-rating">★</span>{" "}
+                              {r.rating ?? "—"}
+                            </td>
+                          </>
+                        )}
+                        <td>
+                          <span
+                            className={`process-badge status-${instanceStatus(r)}`}
+                          >
+                            {statuses[instanceStatus(r)]}
+                          </span>
+                        </td>
+                      </>
+                    )}
+                    <td>{actions(r)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!rows.length && <p>{P.empty}</p>}
+        </div>
+      )}
       <p className="process-table-footer">
         {tr("Показано {shown} з {total} процесів", {
           shown: rows.length,

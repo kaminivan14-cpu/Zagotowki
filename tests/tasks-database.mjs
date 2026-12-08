@@ -38,7 +38,8 @@ try {
  }
  eq((await sql(`${as(1)} SELECT public.auth_capabilities();`)).includes('orders.access'),true)
  eq((await sql(`${as(4)} SELECT public.auth_capabilities();`)).includes('production.access'),true)
- await sql(`${as(1)} SELECT public.auth_save_employee(NULL,'Synthetic director','director',NULL,true);`)
+ // РБ-028 (202611210001): new employees only through the canonical command, with an e-mail
+ await command(1,'admin_employee_save',{name:'Synthetic director',role:'director',active:true,email:'synthetic.director@example.invalid'})
  const op=randomUUID(),args={title:'Перевірити звіт',estimated_minutes:30}
  const task=await command(6,'create',args,op)
  eq(await command(6,'create',args,op),task)
@@ -131,11 +132,21 @@ try {
  eq(report.tasks.find(t=>t.id===task.id).status,'completed')
  assert.ok(Number(report.tasks.find(t=>t.id===task.id).period_actual_minutes)>=0);checks++
  await denied(rpc(4,'tasks_report',`8,'${today}','${today}'`),/TASKS_DENIED/)
- const template=await command(1,'recurring_save',{title:'Щотижня',assigned_to_employee_id:8,estimated_minutes:20,starts_on:today,every_days:7})
- await command(1,'recurring_generate',{template_id:template.id})
- const generated=await sql(`SELECT count(*) FROM public."Tasks" WHERE source_namespace='recurring:${template.id}'`)
- await command(1,'recurring_generate',{template_id:template.id})
- eq(await sql(`SELECT count(*) FROM public."Tasks" WHERE source_namespace='recurring:${template.id}'`),generated)
+ // Contract updated for task2.md РБ-022 (migration 202611190005): recurrence on ordinary tasks is switched off — the legacy
+ // commands and a recurrence on «create» are refused (RECURRENCE_MOVED) and create nothing.
+ const legacyBefore=await sql('SELECT count(*) FROM public."Recurring_task_templates"')
+ await denied(command(1,'recurring_save',{title:'Щотижня',assigned_to_employee_id:8,estimated_minutes:20,starts_on:today,every_days:7}),/RECURRENCE_MOVED/)
+ await denied(command(1,'recurring_generate',{template_id:1}),/RECURRENCE_MOVED/)
+ await denied(command(1,'create',{title:'Щотижня',recurrence:{frequency:'weekly'}}),/RECURRENCE_MOVED/)
+ eq(await sql('SELECT count(*) FROM public."Recurring_task_templates"'),legacyBefore)
+ // РБ-023/РБ-024: the same weekly work as a recurring template — instances in the one-month window, idempotent generation
+ const template=await command(1,'recurring_create',{template:{title:'Щотижня',assigned_to_employee_id:8,estimated_minutes:20,recurrence:{frequency:'weekly',interval:1,time:'09:00',starts_on:today}}})
+ const generated=await sql(`SELECT count(*) FROM public."Tasks" WHERE recurring_template_id=${template.id}`)
+ assert.ok(Number(generated)>=4&&Number(generated)<=5,`weekly instances in the window: ${generated}`);checks++
+ await sql('SELECT public.tasks_maintenance_recurring_generate(1000);')
+ await command(1,'recurring_update',{template_id:template.id,version:(await sql(`SELECT version FROM public."Recurring_templates" WHERE id=${template.id}`))*1,title:'Щотижня'})
+ eq(await sql(`SELECT count(*) FROM public."Tasks" WHERE recurring_template_id=${template.id}`),generated)
+ eq(await sql(`SELECT count(*) FROM (SELECT recurring_occurrence FROM public."Tasks" WHERE recurring_template_id=${template.id} GROUP BY 1 HAVING count(*)>1) d`),'0')
  eq(await sql('SELECT count(*) FROM public."Tasks" t WHERE version<>(SELECT max(task_version) FROM public."Task_events" WHERE task_id=t.id)'),'0')
 
  // Separate assignment, reading, and approval scopes; unknown duration is explicit.

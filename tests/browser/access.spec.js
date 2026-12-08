@@ -13,6 +13,8 @@ async function setup(page,{admin=true,accessError=false}={}){
  await page.route('**/*',async r=>{
   const req=r.request(),url=new URL(req.url());if(url.origin==='http://127.0.0.1:5173')return r.continue();if(url.hostname!=='auth-tests.supabase.co')return r.abort()
   const name=url.pathname.split('/').at(-1),args=req.postDataJSON()||{};calls.push({name,args});let data
+  // РБ-028 (202611190006) is absent on this mocked server: answer like PostgREST for a missing function, so the legacy invite flow is used
+  if(name==='tasks_employee_access')return r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({code:'PGRST202',message:'Could not find the function public.tasks_employee_access',details:null,hint:null})})
   if(name==='user')data=user
   else if(name==='auth_employee_profile')data=[{...employees[0],auth_user_id:user.id}]
   else if(name==='auth_capabilities')data=caps
@@ -57,7 +59,7 @@ async function setup(page,{admin=true,accessError=false}={}){
 }
 for(const width of [375,768,1440])test(`access role/user navigation and responsive ${width}`,async({page})=>{
  await page.setViewportSize({width,height:1000});await setup(page)
- await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await page.getByRole('button',{name:'Доступи',exact:true}).click()
+ await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await page.getByRole('button',{name:'Доступи',exact:true}).click()
  const screen=page.locator('.access-screen')
  await expect(screen.getByRole('button',{name:'Ролі',exact:true})).toHaveAttribute('aria-pressed','true')
  await expect(screen.locator('.access-role')).toHaveCount(7)
@@ -82,7 +84,7 @@ for(const width of [375,768,1440])test(`access role/user navigation and responsi
 test('access error retains roles as unknown and supports retry',async({page})=>{
  await setup(page);let fail=true
  await page.route('**/rest/v1/rpc/tasks_access_directory',r=>fail?r.fulfill({status:503,json:{message:'Synthetic failure'}}):r.fallback())
- await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await page.getByRole('button',{name:'Доступи',exact:true}).click()
+ await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await page.getByRole('button',{name:'Доступи',exact:true}).click()
  const screen=page.locator('.access-screen');await expect(screen.getByText('Не вдалося завантажити дозволи',{exact:false})).toBeVisible()
  await expect(screen.locator('.access-role')).toHaveCount(6)
  await expect(screen.locator('[aria-label="Недоступно"]')).toHaveCount(0)

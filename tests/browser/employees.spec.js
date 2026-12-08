@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test'
 const uid = '00000000-0000-0000-0000-000000000001'
-async function setup(page) {
+async function setup(page, { actor = null, commandError = null } = {}) {
  // These legacy flows assert Polish labels; do not depend on the application's default locale.
  await page.addInitScript(() => localStorage.setItem('zagotowki.locale', 'pl'))
   const employees = [
     { id: 1, name: 'Admin', role: 'administrator', active: true, location_id: null, auth_user_id: uid, archived_at: null },
     { id: 2, name: 'Manager A', role: 'su-chef', active: true, location_id: 1, auth_user_id: 'test-linked', archived_at: null },
   ]
-  const calls = []; let fail = false
+  const calls = [], commands = [], legacySaves = []; let fail = false
   await page.addInitScript(uid => {
     const exp = Math.floor(Date.now()/1000)+3600
     const token = `${btoa('{}')}.${btoa(JSON.stringify({sub:uid,exp}))}.test`
@@ -21,7 +21,14 @@ async function setup(page) {
     let data = []
     const path = url.pathname
     if (path.endsWith('/auth_capabilities')) data = ['production.access']
-    else if (path.endsWith('/auth_employee_profile')) data = [employees[0]]
+    else if (path.endsWith('/auth_employee_profile')) data = [actor || employees[0]]
+    else if (path.endsWith('/rpc/tasks_command')) {
+      const body = route.request().postDataJSON(); commands.push(body)
+      if (commandError) return route.fulfill({ status: 400, json: { code: 'P0001', message: commandError } })
+      const id = employees.length + 10
+      employees.push({ id, name: body.p_args.name, role: body.p_args.role, active: true, location_id: body.p_args.location_id, auth_user_id: null, archived_at: null })
+      data = { id }
+    } else if (path.endsWith('/rpc/auth_save_employee')) { legacySaves.push(route.request().postDataJSON()); data = route.request().postDataJSON().p_employee_id }
     else if (path.endsWith('/Locations')) data = [{id:1,name:'Lokal A',active:true}]
     else if (path.endsWith('/auth_list_employees')) data = employees
     else if (path.endsWith('/auth_employee_lifecycle')) {
@@ -45,7 +52,7 @@ async function setup(page) {
     }
     await route.fulfill({json:data})
   })
-  return { calls, fail:()=>{fail=true} }
+  return { calls, commands, legacySaves, fail:()=>{fail=true} }
 }
 const card = page => page.locator('.produkt').filter({has:page.getByText('Manager A',{exact:true})})
 test('employee actions: cancel, deactivate, activate, archive, restore and no duplicate submission', async ({page}) => {
@@ -125,4 +132,23 @@ for(const width of [1024,768,1440,390]) test(`Employees PIN visual audit ${width
  await expect(card(page).getByRole('form',{name:'PIN: Manager A'})).toBeVisible()
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true)
  await page.screenshot({path:`tmp/pin-audit.local/employees-${width}.png`,fullPage:true})
+})
+
+// РБ-028 (202611210001, owner decision «Managers in canonical form»): employees are created only in Work → Адмін панель.
+// «Pracownicy» keeps editing, PIN and deactivation and offers no creation of its own. Mocked API: UI only — the server
+// rules are verified in tests/plan2-remediation.test.mjs and on TEST.
+const openEmployees = async page => { await page.goto('/'); await page.getByText('Narzędzia ▾',{exact:true}).click(); await page.getByRole('button',{name:'Pracownicy',exact:true}).click() }
+for (const actor of [null, { id: 5, name: 'Kierownik', role: 'manager', active: true, location_id: 1, auth_user_id: uid, archived_at: null }])
+test(`РБ-028 «Pracownicy» has no creation entry; editing stays (${actor ? 'manager' : 'administrator'})`, async ({page}) => {
+ const { commands, legacySaves } = await setup(page, { actor }); await openEmployees(page)
+ await expect(page.getByRole('heading',{name:'Pracownicy',exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Dodaj pracownika',exact:true})).toHaveCount(0)
+ await expect(page.getByRole('form',{name:'Dodaj pracownika'})).toHaveCount(0)
+ await expect(page.getByRole('note')).toContainText('Panel administracyjny')
+ await card(page).getByRole('button',{name:'Edytuj',exact:true}).click()
+ await expect(page.getByRole('heading',{name:'Edytuj: Manager A'})).toBeVisible()
+ await page.getByRole('button',{name:'Zapisz',exact:true}).click()
+ await expect.poll(() => legacySaves.length).toBe(1)
+ expect(legacySaves[0].p_employee_id).toBe(2)
+ expect(commands).toHaveLength(0)
 })

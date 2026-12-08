@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import { useState, useRef, useEffect } from "react";
 import { supabase } from "../../supabase";
 import { avatarBucket, validateAvatar } from "./avatar";
@@ -67,7 +68,7 @@ export default function EmployeePhoto({ employee, actorId, onSaved, onBusy }) {
           .from(avatarBucket)
           .remove([operation.old]);
         if (e)
-          throw Error("Фото збережено. Повторіть очищення попереднього файлу.");
+          throw Error(tr("Фото збережено. Повторіть очищення попереднього файлу."));
       }
       localStorage.removeItem(key);
       setPending(null);
@@ -95,10 +96,10 @@ export default function EmployeePhoto({ employee, actorId, onSaved, onBusy }) {
             "Фото вже змінив інший адміністратор. Перевірте поточне фото та повторіть вибір.",
           );
         } catch {
-          setError("Конфлікт фото. Повторіть очищення та оновлення.");
+          setError(tr("Конфлікт фото. Повторіть очищення та оновлення."));
         }
       } else
-        setError(e.message || "Не вдалося зберегти фото. Повторіть операцію.");
+        setError(e.message || tr("Не вдалося зберегти фото. Повторіть операцію."));
     } finally {
       lock.current = false;
       setBusy(false);
@@ -114,7 +115,7 @@ export default function EmployeePhoto({ employee, actorId, onSaved, onBusy }) {
         id = pending?.id || crypto.randomUUID();
       if (!mounted.current) return;
       if (pending && !pending.path?.endsWith(`.${ext}`))
-        throw Error("Для повторення оберіть файл того самого формату.");
+        throw Error(tr("Для повторення оберіть файл того самого формату."));
       await execute(
         pending
           ? { ...pending, file }
@@ -131,20 +132,20 @@ export default function EmployeePhoto({ employee, actorId, onSaved, onBusy }) {
   };
   return (
     <fieldset disabled={busy}>
-      <legend>Фото працівника</legend>
+      <legend>{tr("Фото працівника")}</legend>
       <PersonAvatar person={employee} />
-      <p>JPG / PNG / WebP · до 5 МБ</p>
-      {busy && <p role="status">Збереження фото…</p>}
-      {done && <p role="status">Фото збережено</p>}
+      <p>{tr("JPG / PNG / WebP · до 5 МБ")}</p>
+      {busy && <p role="status">{tr("Збереження фото…")}</p>}
+      {done && <p role="status">{tr("Фото збережено")}</p>}
       {error && <p role="alert">{error}</p>}
       {pending ? (
         <>
           <TasksButton type="button" onClick={() => execute(pending)}>
-            Повторити фото
+            {tr("Повторити фото")}
           </TasksButton>
           {pending.path && !pending.uploaded && !pending.file && (
             <label>
-              Оберіть файл повторно
+              {tr("Оберіть файл повторно")}
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -156,7 +157,7 @@ export default function EmployeePhoto({ employee, actorId, onSaved, onBusy }) {
       ) : (
         <>
           <label>
-            Додати / змінити фото
+            {tr("Додати / змінити фото")}
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
@@ -174,7 +175,7 @@ export default function EmployeePhoto({ employee, actorId, onSaved, onBusy }) {
                 })
               }
             >
-              Видалити фото
+              {tr("Видалити фото")}
             </TasksButton>
           )}
         </>

@@ -1,0 +1,31 @@
+{
+ "project_ref": "meuzkduxttjcuiynsnaa",
+ "reviewed": "2026-11-29",
+ "cli_version": "3.2.0",
+ "rules": [
+  "Never run `supabase db push` against this project: entries below are deliberately not applied or recorded under apply-time versions.",
+  "Never run `supabase migration repair --status reverted` on the remote_only versions and never `db push --include-all`: the remote-only apply-time rows (14 since 202611290001) are the interlock that makes every push refuse (DbPushMissingLocalError).",
+  "A push after reverting them would apply 202610070001 (ends manager PIN login), 202610100001 and 202610100002 (production only) before stopping at 202610260002 (local replay 2026-11-21, scratchpad push-hazard).",
+  "New TEST migrations are applied one by one with a catalog-fingerprint gate, then classified here (scripts/migration-push-guard.mjs fails on unclassified entries)."
+ ],
+ "local_only": {
+  "202610070001": { "status": "excluded", "reason": "owner decision D-68: ends manager PIN login on TEST" },
+  "202610100001": { "status": "excluded", "reason": "production-only order ingest (D-68)" },
+  "202610100002": { "status": "excluded", "reason": "production-only order routing; needs 202610100001" },
+  "202610260002": { "status": "superseded-not-recorded", "reason": "only effect (tasks_list(jsonb) body + grant) superseded by 202611110001; TEST catalog identical with or without it; a re-run fails (function already exists) and changes nothing (D-74)" },
+  "202610280001": { "status": "applied", "remote": "20261121013106" },
+  "202611190001": { "status": "applied", "remote": "20261121013325" },
+  "202611190002": { "status": "applied", "remote": "20261121131518" },
+  "202611190003": { "status": "applied", "remote": "20261121131530" },
+  "202611190004": { "status": "applied", "remote": "20261121131535" },
+  "202611190005": { "status": "applied", "remote": "20261121131648" },
+  "202611190006": { "status": "applied", "remote": "20261121131545" },
+  "202611190007": { "status": "applied", "remote": "20261121131550" },
+  "202611190008": { "status": "applied", "remote": "20261121131652" },
+  "202611210001": { "status": "applied", "remote": "20261121182913" },
+  "202611210002": { "status": "applied", "remote": "20261121182925" },
+  "202611210003": { "status": "applied", "remote": "20261121205234" },
+  "202611280001": { "status": "applied", "remote": "20261128135519" },
+  "202611290001": { "status": "applied", "remote": "20261129152400" }
+ }
+}

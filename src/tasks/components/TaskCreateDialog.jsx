@@ -7,8 +7,9 @@ import TasksDialog from "./ui/TasksDialog";
 // import "../workspace.css";
 import { priorities, categoryName } from "../labels.uk";
 import { localToInstant, addDays } from "../dateTime";
-import TasksRecurrenceControl from "./ui/TasksRecurrenceControl";
-import { noRecurrence } from "../../shared/recurrence";
+import TasksRecurrenceRuleControl from "./ui/TasksRecurrenceRuleControl";
+import TasksTabs from "./ui/TasksTabs";
+import { defaultRule, ruleProblem } from "../../shared/recurringRule";
 import { tr } from "../../i18n/runtime";
 import { useLocale } from "../../i18n/useLocale";
 import TasksButton from "./ui/TasksButton";
@@ -18,6 +19,14 @@ import TasksSwitch from "./ui/TasksSwitch";
 import TasksConfirmationDialog from "./ui/TasksConfirmationDialog";
 import TaskSearchSelect from "./TaskSearchSelect";
 import { StatusBadge } from "./TaskBadges";
+// РБ-027: one «Створити» form with a type selector — Звичайне завдання (default) · Періодичне завдання · Процес.
+// Title, description and assignee are shared inputs that stay mounted, so switching the type never loses them.
+// РБ-022: ordinary tasks have no recurrence any more; recurrence lives only in recurring templates.
+const createTypes = [
+  ["ordinary", "Звичайне завдання"],
+  ["recurring", "Періодичне завдання"],
+  ["process", "Процес"],
+];
 // Create Task dialog (РБ-006): fixed header, one scrollable body (sections on the left, task parameters on
 // the right) and a fixed footer. Every previous field, default, validation and side effect is preserved; the
 // parent-task field (РБ-008) and real subtasks (РБ-004) were added. Follow-up operations (subtasks,
@@ -46,15 +55,25 @@ export default function TaskCreateDialog({
   initialPlannedDate,
   initialEmployeeId,
   initialParent,
+  initialType = "ordinary",
+  onRecurringCreated,
+  onProcessDraft,
+  onTaskCreated,
 }) {
   useLocale();
+  const canProcess = context.capabilities.includes("processes.manage"),
+    [type, setType] = useState(
+      initialType === "process" && !canProcess ? "ordinary" : initialType,
+    ),
+    [rule, setRule] = useState(() => defaultRule(context.today));
   const [error, setError] = useState(""),
     [target, setTarget] = useState(
       String(initialEmployeeId || context.employee_id),
     ),
     [estimate, setEstimate] = useState("30"),
-    [recurrence, setRecurrence] = useState(noRecurrence),
     [interrupt, setInterrupt] = useState(false),
+    // РБ-026: Backlog tasks may be saved without assignee and deadline.
+    [backlog, setBacklog] = useState(false),
     [parent, setParent] = useState(initialParent || null),
     [parentPicker, setParentPicker] = useState(false),
     [dirty, setDirty] = useState(false),
@@ -73,25 +92,74 @@ export default function TaskCreateDialog({
     e.preventDefault();
     const f = new FormData(e.currentTarget),
       p = progress.current;
-    if (!p.task) {
-      const args = {
+    if (type === "process") {
+      // the existing process wizard (Processes section) receives the shared fields
+      onProcessDraft?.({ title: f.get("title").trim(), description: f.get("description") || "" });
+      onClose();
+      return;
+    }
+    if (type === "recurring") {
+      const problem = ruleProblem(rule);
+      if (!f.get("title").trim() || !target || problem) {
+        setError(problem || tr("Заповніть обов’язкові поля."));
+        return;
+      }
+      const template = {
         title: f.get("title").trim(),
-        description: f.get("description"),
-        category_id: f.get("category_id") || null,
+        description: f.get("description") || "",
         priority: f.get("priority"),
-        urgency: interrupt ? "critical_now" : "normal",
-        estimated_minutes: Number(estimate),
+        category_id: f.get("category_id") ? Number(f.get("category_id")) : null,
         assigned_to_employee_id: Number(target),
-        deadline_at: localToInstant(
-          f.get("deadline"),
-          context.settings.company_timezone,
-        ),
-        deadline_is_hard: false,
-        planned_date: initialPlannedDate || null,
-        recurrence,
-        ...(parent ? { parent_task_id: parent.id } : {}),
+        estimated_minutes: Number(estimate),
+        checklist: checklist.map((x) => x.trim()).filter(Boolean),
+        recurrence: rule,
+        // non-recurring subtasks are copied into every instance (РБ-023)
+        children: subtasks
+          .map((x) => x.trim())
+          .filter(Boolean)
+          .map((title) => ({ title, assigned_to_employee_id: Number(target) })),
       };
-      if (!args.title || !args.deadline_at || !args.estimated_minutes) {
+      const result = await run("recurring_create", { template });
+      if (!result) return;
+      setSaved(true);
+      onClose();
+      onRecurringCreated?.(result);
+      return;
+    }
+    if (!p.task) {
+      const deadline = f.get("deadline")
+        ? localToInstant(f.get("deadline"), context.settings.company_timezone)
+        : null;
+      const args = backlog
+        ? {
+            title: f.get("title").trim(),
+            description: f.get("description"),
+            category_id: f.get("category_id") || null,
+            priority: f.get("priority"),
+            estimated_minutes: Number(estimate),
+            status: "backlog",
+            ...(target ? { assigned_to_employee_id: Number(target) } : {}),
+            ...(deadline ? { deadline_at: deadline } : {}),
+            ...(parent ? { parent_task_id: parent.id } : {}),
+          }
+        : {
+            title: f.get("title").trim(),
+            description: f.get("description"),
+            category_id: f.get("category_id") || null,
+            priority: f.get("priority"),
+            urgency: interrupt ? "critical_now" : "normal",
+            estimated_minutes: Number(estimate),
+            assigned_to_employee_id: Number(target),
+            deadline_at: deadline,
+            deadline_is_hard: false,
+            planned_date: initialPlannedDate || null,
+            ...(parent ? { parent_task_id: parent.id } : {}),
+          };
+      if (
+        !args.title ||
+        (!backlog && (!args.deadline_at || !args.assigned_to_employee_id)) ||
+        !args.estimated_minutes
+      ) {
         setError(tr("Заповніть обов’язкові поля."));
         return;
       }
@@ -135,6 +203,7 @@ export default function TaskCreateDialog({
       p.index++;
     }
     onClose();
+    onTaskCreated?.(p.task);
   }
   // Closing a form with typed content asks first; an untouched form closes immediately.
   const requestClose = () => {
@@ -232,10 +301,29 @@ export default function TaskCreateDialog({
             <span aria-current="page">{tr("Створити")}</span>
           </nav>
           <h2>{tr("Створити завдання")}</h2>
+          <TasksTabs
+            variant="pills"
+            label={tr("Тип")}
+            className="tk-create-type"
+            value={type}
+            onChange={(v) => {
+              setType(v);
+              if (v !== "ordinary") setBacklog(false);
+              setError("");
+            }}
+            items={createTypes.map(([id, label]) => ({
+              id,
+              label: tr(label),
+              disabled: busy || saved || (id === "process" && !canProcess),
+              title: id === "process" && !canProcess ? tr("Немає дозволу створювати процеси.") : undefined,
+            }))}
+          />
           <p>
-            {tr(
-              "Заповніть основну інформацію, за потреби додайте підзавдання, зв’язки та налаштуйте повторення.",
-            )}
+            {type === "recurring"
+              ? tr("Шаблон періодичного завдання: система сама створюватиме екземпляри за правилом повторення за місяць до дати.")
+              : type === "process"
+                ? tr("Назва й опис перейдуть у майстер створення процесу.")
+                : tr("Заповніть основну інформацію, за потреби додайте підзавдання та зв’язки.")}
           </p>
         </header>
         <div className="tk-create-body">
@@ -277,13 +365,18 @@ export default function TaskCreateDialog({
                   <textarea name="description" maxLength={20000} rows={5} />
                 </TasksField>
               </CreateSection>
+              {type !== "process" && (
               <CreateSection
                 icon="subtask"
                 title={tr("Підзавдання")}
                 optional
-                hint={tr(
-                  "Кожне підзавдання стане окремим завданням зі стандартними параметрами; редагувати його можна після створення.",
-                )}
+                hint={
+                  type === "recurring"
+                    ? tr("Підзавдання без власного повторення копіюються в кожен екземпляр.")
+                    : tr(
+                        "Кожне підзавдання стане окремим завданням зі стандартними параметрами; редагувати його можна після створення.",
+                      )
+                }
               >
                 {listEditor(
                   subtasks,
@@ -293,6 +386,8 @@ export default function TaskCreateDialog({
                   tr("Додати підзавдання"),
                 )}
               </CreateSection>
+              )}
+              {type !== "process" && (
               <CreateSection icon="check" title={tr("Чек-лист")} optional>
                 {listEditor(
                   checklist,
@@ -302,6 +397,8 @@ export default function TaskCreateDialog({
                   tr("Додати пункт"),
                 )}
               </CreateSection>
+              )}
+              {type === "ordinary" && (
               <CreateSection
                 icon="link"
                 title={tr("Залежності")}
@@ -339,6 +436,8 @@ export default function TaskCreateDialog({
                   </ul>
                 )}
               </CreateSection>
+              )}
+              {type === "ordinary" && (
               <CreateSection icon="comment" title={tr("Коментар")} optional>
                 <TasksField
                   label={tr("Коментар")}
@@ -352,7 +451,9 @@ export default function TaskCreateDialog({
                   />
                 </TasksField>
               </CreateSection>
+              )}
             </div>
+            {type !== "process" && (
             <aside
               className="tk-create-side"
               aria-labelledby="tk-create-side-title"
@@ -371,6 +472,22 @@ export default function TaskCreateDialog({
                   ))}
                 </select>
               </TasksField>
+              {type === "ordinary" && (
+              <TasksField label={tr("Статус")}>
+                <select
+                  name="initial_status"
+                  value={backlog ? "backlog" : "new"}
+                  onChange={(e) => {
+                    const next = e.target.value === "backlog";
+                    setBacklog(next);
+                    if (next) setInterrupt(false);
+                  }}
+                >
+                  <option value="new">{tr("Не заплановано")}</option>
+                  <option value="backlog">{tr("Backlog")}</option>
+                </select>
+              </TasksField>
+              )}
               <TasksField label={tr("Пріоритет")} required>
                 <select name="priority" required defaultValue="medium">
                   {Object.entries(priorities).map(([k, v]) => (
@@ -380,12 +497,13 @@ export default function TaskCreateDialog({
                   ))}
                 </select>
               </TasksField>
-              <TasksField label={tr("Виконавець")} required>
+              <TasksField label={tr("Виконавець")} required={!backlog}>
                 <select
-                  required
+                  required={!backlog}
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
                 >
+                  {backlog && <option value="">{tr("Не призначено")}</option>}
                   {assignees.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.id === context.employee_id ? tr("Собі") : p.name}
@@ -393,19 +511,30 @@ export default function TaskCreateDialog({
                   ))}
                 </select>
               </TasksField>
+              {type === "recurring" && (
+                <div className="tk-create-group">
+                  <span className="tk-create-group-title">
+                    <TasksIcon name="repeat" size={16} />
+                    {tr("Повторення")}
+                  </span>
+                  <TasksRecurrenceRuleControl value={rule} onChange={setRule} today={context.today} />
+                </div>
+              )}
               <div className="tk-create-pair">
+                {type === "ordinary" && (
                 <TasksField
                   label={tr("Дедлайн")}
-                  required
+                  required={!backlog}
                   hint={`${tr("Часовий пояс")}: ${context.settings.company_timezone}`}
                 >
                   <DateTimeInput
                     name="deadline"
                     type="datetime-local"
-                    required
+                    required={!backlog}
                     defaultValue={`${addDays(context.today, 7)}T17:00`}
                   />
                 </TasksField>
+                )}
                 <TasksField label={tr("Орієнтовний час, хв")} required>
                   <input
                     name="estimated_minutes"
@@ -418,7 +547,7 @@ export default function TaskCreateDialog({
                   />
                 </TasksField>
               </div>
-              {canInterrupt && (
+              {canInterrupt && !backlog && type === "ordinary" && (
                 <div className="tk-create-group">
                   <TasksSwitch
                     checked={interrupt}
@@ -437,17 +566,8 @@ export default function TaskCreateDialog({
                   )}
                 </div>
               )}
-              <div className="tk-create-group">
-                <span className="tk-create-group-title">
-                  <TasksIcon name="repeat" size={16} />
-                  {tr("Циклічність")}
-                </span>
-                <TasksRecurrenceControl
-                  label={tr("Повторювати завдання")}
-                  value={recurrence}
-                  onChange={setRecurrence}
-                />
-              </div>
+              {/* РБ-022: «Циклічність» removed from ordinary tasks; use the «Періодичне завдання» type. */}
+              {type === "ordinary" && (
               <div className="tk-create-group">
                 <span className="tk-create-group-title">
                   <TasksIcon name="subtask" size={16} />
@@ -488,7 +608,9 @@ export default function TaskCreateDialog({
                   </TasksButton>
                 )}
               </div>
+              )}
             </aside>
+            )}
           </fieldset>
         </div>
         <footer className="tk-create-foot">
@@ -501,7 +623,11 @@ export default function TaskCreateDialog({
             variant="primary"
             type="submit"
           >
-            {tr(saved ? "Продовжити збереження" : "Створити")}
+            {type === "process"
+              ? tr("Продовжити в майстрі процесу")
+              : type === "recurring"
+                ? tr("Створити шаблон")
+                : tr(saved ? "Продовжити збереження" : "Створити")}
           </TasksButton>
         </footer>
       </form>

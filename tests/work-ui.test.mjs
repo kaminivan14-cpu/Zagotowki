@@ -41,7 +41,7 @@ test('notification text names actor, action and task, hiding inaccessible tasks'
 test('hidden sections never resolve to Reports or Schedule and admin stays permission-gated',()=>{
  assert.equal(resolveScreen('reports',['tasks.access']),'work');assert.equal(resolveScreen('schedule',['tasks.access','tasks.admin']),'work')
  assert.equal(resolveScreen('settings',['tasks.access']),'work');assert.equal(resolveScreen('settings',['tasks.access','tasks.admin']),'settings')
- assert.deepEqual(availableSections(['tasks.access']).map(s=>s.id),['work','planning','tasks']);assert.deepEqual(availableSections(['tasks.access','processes.read']).map(s=>s.id),['work','planning','processes','tasks'])
+ assert.deepEqual(availableSections(['tasks.access']).map(s=>s.id),['work','planning','tasks','recurring']);assert.deepEqual(availableSections(['tasks.access','processes.read']).map(s=>s.id),['work','planning','processes','tasks','recurring'])
 })
 test('task deep links parse only positive ids and keep other query parameters',async()=>{
  const {taskIdFromSearch,searchWithTask}=await import('../src/tasks/taskLink.js')

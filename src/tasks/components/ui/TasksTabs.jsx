@@ -14,6 +14,7 @@ export default function TasksTabs({
         <button
           key={item.id}
           type="button"
+          className="tk-tab"
           aria-pressed={value === item.id}
           disabled={item.disabled}
           title={item.title}

@@ -26,6 +26,9 @@ async function build({ skip = [], extra = '' } = {}) {
   return db
 }
 const last = async (db, file) => (await db.exec(text[file])).at(-1).rows
+// Plan 2 (task2.md, 2026-11-19+) migrations are not on Production yet: a Production-like state lacks them as well.
+const PLAN2 = (await readdir('supabase/migrations')).filter(f => /^2026111[9]|^202611[2-3]\d/.test(f)).map(f => f.replace(/\.sql$/, ''))
+const plan2Row = r => PLAN2.some(m => [r.introduced_by, r.last_changed_by, r.migration, r.check_name].some(v => String(v ?? '').includes(m)))
 
 test('prod package: all ten files exist, are read-only and their generated blocks are current', async () => {
   for (const f of ['prod_preflight', 'prod_migration_history', 'prod_schema_inventory', 'prod_function_inventory', 'prod_policy_inventory',
@@ -45,12 +48,15 @@ test('prod gap analysis and history: complete chain is clean, a Production-like 
   const full = await build()
   assert.deepEqual(await last(full, 'prod_gap_analysis.sql'), [])
   const history = await last(full, 'prod_migration_history.sql')
-  assert.equal(history.length, 49)
+  assert.equal(history.length, 49 + PLAN2.length)
   assert.ok(history.every(r => r.evidence_status === 'CONFIRMED APPLIED' || r.migration === '202610060002_new_menu_process'), JSON.stringify(history.filter(r => r.evidence_status !== 'CONFIRMED APPLIED')))
   assert.ok((await last(full, 'prod_postflight.sql')).every(r => r.status === 'OK'))
 
-  const prodLike = await build({ skip: ['202611140001'] })
-  const gaps = (await last(prodLike, 'prod_gap_analysis.sql')).filter(r => r.section === 1)
+  const prodLike = await build({ skip: ['202611140001', ...PLAN2] })
+  const allGaps = (await last(prodLike, 'prod_gap_analysis.sql')).filter(r => r.section === 1)
+  const gaps = allGaps.filter(r => !plan2Row(r))
+  // every other gap belongs to a Plan 2 migration that Production has not received
+  assert.ok(allGaps.some(r => plan2Row(r) && r.difference === 'MISSING IN DATABASE'), 'Plan 2 objects must be reported as missing')
   assert.deepEqual(gaps.map(r => [r.category, r.object, r.difference]), [
     ['function', 'public.tasks_storage_select(text)', 'MISSING IN DATABASE'],
     ['policy', 'storage.objects.tasks_file_select', 'DIFFERENT']])
@@ -61,17 +67,21 @@ test('prod gap analysis and history: complete chain is clean, a Production-like 
   assert.match(h['storage/tasks-private-policies'].recommendation, /tasks-private-policies-202611140001\.sql/)
   assert.match(h['202610070001_manager_email_auth'].recommendation, /^PROD: do not run/)
   const post = await last(prodLike, 'prod_postflight.sql')
-  assert.deepEqual(post.filter(r => r.status === 'FAIL').map(r => r.check_name).sort(), [
+  assert.deepEqual(post.filter(r => r.status === 'FAIL' && !plan2Row(r)).map(r => r.check_name).sort(), [
     'migration 202611140001_attachment_storage_read', 'migration storage/tasks-private-policies',
     'storage policy tasks_file_select', 'tasks_storage_select callable by authenticated only'])
 })
 
 test('prod gap analysis: outdated bodies name their version; PROD policy differences are labelled, unknown drift is not', async () => {
-  const old = await build({ skip: ['202611120001', '202611120002', '202611140001'] })
+  const old = await build({ skip: ['202611120001', '202611120002', '202611140001', ...PLAN2] })
   const rows = (await last(old, 'prod_gap_analysis.sql')).filter(r => r.section === 1)
-  const outdated = rows.filter(r => r.difference.startsWith('OUTDATED'))
-  assert.deepEqual(outdated.map(r => r.object).sort(), ['app_private.task_notify(bigint, "Tasks", bigint, text, jsonb)', 'app_private.task_result_command(text, jsonb, uuid)'])
+  const allOutdated = rows.filter(r => r.difference.startsWith('OUTDATED'))
+  const expectedOutdated = ['app_private.task_notify(bigint, "Tasks", bigint, text, jsonb)', 'app_private.task_result_command(text, jsonb, uuid)']
+  const outdated = allOutdated.filter(r => expectedOutdated.includes(r.object))
+  assert.deepEqual(outdated.map(r => r.object).sort(), expectedOutdated)
   assert.ok(outdated.every(r => r.difference === 'OUTDATED - matches the version from 202611110001_work_hierarchy'))
+  // any further outdated body belongs to a Plan 2 migration that this state does not contain
+  assert.ok(allOutdated.filter(r => !expectedOutdated.includes(r.object)).every(plan2Row), JSON.stringify(allOutdated.filter(r => !expectedOutdated.includes(r.object) && !plan2Row(r))))
   const h = Object.fromEntries((await last(old, 'prod_migration_history.sql')).map(r => [r.migration, r.evidence_status]))
   assert.equal(h['202611120001_work_finalize'], 'CONFIRMED NOT APPLIED')
   assert.equal(h['202611120002_attachment_name_type'], 'CONFIRMED NOT APPLIED')

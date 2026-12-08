@@ -154,3 +154,16 @@ code {
   gap: 12px;
   min-height: 44px;
 }
+
+/* After a mouse or touch press, focus moved by a script (a dialog focusing its ×, focus returning to the opener's
+   container on close) shows no keyboard ring — Safari drew it, Chromium does not (owner report 2026-11-30;
+   src/ui/focusModality.js). Any key brings the rings back. Text fields keep their ring: it shows where typing goes. */
+:root[data-input-modality="pointer"]
+  :focus-visible:not(textarea, [contenteditable]):not(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="color"])
+  ) {
+  outline: none !important;
+}
+:root[data-input-modality="pointer"] .tk-switch input:focus-visible + .tk-switch-track {
+  outline: none !important;
+}

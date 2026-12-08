@@ -11,6 +11,8 @@ export const urgencies = localized({
   critical_now: "Негайно — перервати роботу",
 });
 export const statuses = localized({
+  // РБ-026: Backlog is the first status of ordinary tasks.
+  backlog: "Backlog",
   draft: "Чернетка",
   pending_approval: "Очікує погодження",
   unplanned: "Не заплановано",
@@ -55,6 +57,12 @@ export const events = localized({
   TASK_REOPENED: "Повторно відкрито",
   TASK_ATTACHMENT_ADDED: "Додано вкладення",
   TASK_ATTACHMENT_REMOVED: "Видалено вкладення",
+  CHECKLIST_ITEM_ADDED: "Додано пункт чек-листа",
+  CHECKLIST_ITEM_EDITED: "Змінено пункт чек-листа",
+  CHECKLIST_ITEM_DELETED: "Видалено пункт чек-листа",
+  CHECKLIST_REORDERED: "Змінено порядок чек-листа",
+  COMMENT_EDITED: "Коментар змінено",
+  COMMENT_DELETED: "Коментар видалено",
 });
 export const duration = (value) =>
   value == null

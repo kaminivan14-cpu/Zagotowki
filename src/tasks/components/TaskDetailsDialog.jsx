@@ -21,6 +21,9 @@ import SubtasksSection from "./SubtasksSection";
 import TaskAttachments from "./TaskAttachments";
 import CommentsSection from "./CommentsSection";
 import ActivityTimeline from "./ActivityTimeline";
+import ChecklistSection from "./ChecklistSection";
+import BacklogControl from "./BacklogControl";
+import DeleteTaskDialog from "./DeleteTaskDialog";
 import TaskSearchSelect from "./TaskSearchSelect";
 import "./task-workspace.css";
 // One workspace for viewing and editing a task (РБ-012): header with breadcrumb/title/status/actions,
@@ -36,6 +39,33 @@ function Section({ icon, title, count, children, id }) {
         {count != null && <span className="tk-tab-count">{count}</span>}
       </h3>
       {children}
+    </section>
+  );
+}
+// РБ-016 / У-008: Activity starts collapsed on every opening (state is not persisted) and shows the number of
+// recorded events; the panel height animates (grid rows) instead of jumping. Comments live outside this block.
+function CollapsibleSection({ icon, title, count, children, id }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="task-section task-section-collapsible" aria-labelledby={id}>
+      <h3 className="task-section-title">
+        <button
+          type="button"
+          id={id}
+          className="task-section-toggle"
+          aria-expanded={open}
+          aria-controls={`${id}-panel`}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <TasksIcon name={icon} size={17} className="tk-muted" />
+          <span>{title}</span>
+          {count != null && <span className="tk-tab-count">{count}</span>}
+          <TasksIcon name={open ? "chevronUp" : "chevronDown"} size={16} className="task-section-chevron" />
+        </button>
+      </h3>
+      <div id={`${id}-panel`} className={`task-collapse ${open ? "is-open" : ""}`.trim()} inert={open ? undefined : true} aria-hidden={!open}>
+        <div className="task-collapse-inner">{open && children}</div>
+      </div>
     </section>
   );
 }
@@ -59,6 +89,7 @@ export default function TaskDetailsDialog({
   revision,
   people,
   onDetails,
+  onOpenTemplate,
 }) {
   useLocale();
   const [data, setData] = useState(null),
@@ -107,7 +138,22 @@ export default function TaskDetailsDialog({
     categories = context.category_history || context.categories || [],
     final =
       t && (["completed", "cancelled"].includes(t.status) || t.deleted_at),
-    editable = Boolean(perms.edit) && !final;
+    editable = Boolean(perms.edit) && !final,
+    backlog = t?.status === "backlog",
+    // tasks_details before 202611190001 has no separate checklist rights: the edit right applied.
+    canChecklist = perms.checklist ?? editable,
+    canToggle = perms.checklist_toggle ?? !t?.deleted_at;
+  // Secondary / destructive task actions of the «⋯» menu (closing is the dialog's × only).
+  const menuItems = t
+    ? [
+        perms.edit && !final && !["in_progress", "paused"].includes(t.status)
+          ? { label: tr("Скасувати завдання"), icon: "close", onSelect: () => setConfirm("cancel") }
+          : null,
+        perms.delete && !t.deleted_at && !["in_progress", "paused", "pending_approval"].includes(t.status)
+          ? { label: tr("Видалити завдання"), icon: "trash", danger: true, onSelect: () => setConfirm("delete") }
+          : null,
+      ].filter(Boolean)
+    : [];
   const update = (fields) =>
     run("update", { task_id: t.id, version: t.version, ...fields });
   const open = (child) => onDetails?.({ id: child.id, title: child.title });
@@ -134,7 +180,14 @@ export default function TaskDetailsDialog({
           {error}
         </p>
       )}
-      {!t ? (
+      {d?.deleted ? (
+        // РБ-020: a notification about a deleted task opens this state instead of an error.
+        <TasksStateMessage
+          kind="empty"
+          title={tr("Завдання видалено")}
+          text={tr("«{name}» видалено. Його може відновити автор видалення, директор або адміністратор протягом 30 днів.", { name: d.task?.title || task.title })}
+        />
+      ) : !t ? (
         !error && <TasksStateMessage kind="loading" />
       ) : (
         <div className="task-workspace">
@@ -148,9 +201,10 @@ export default function TaskDetailsDialog({
                   <TasksButton
                     type="button"
                     className="task-crumb"
+                    title={a.title}
                     onClick={() => open(a)}
                   >
-                    {a.title}
+                    <span className="task-crumb-text">{a.title}</span>
                   </TasksButton>
                   <TasksIcon name="chevronRight" size={14} />
                 </span>
@@ -212,38 +266,20 @@ export default function TaskDetailsDialog({
                   )}
                 </h2>
               )}
+              {/* Primary execution actions as a visible button row on the right; secondary and destructive
+                  actions stay in the «⋯» menu. The dialog's × is the single close control. */}
               <div className="task-workspace-actions">
-                <TasksDropdownMenu
-                  label={tr("Дії із завданням")}
-                  items={[
-                    perms.edit &&
-                    !final &&
-                    !["in_progress", "paused"].includes(t.status)
-                      ? {
-                          label: tr("Скасувати завдання"),
-                          icon: "close",
-                          onSelect: () => setConfirm("cancel"),
-                        }
-                      : null,
-                    perms.delete &&
-                    !t.deleted_at &&
-                    !["in_progress", "paused", "pending_approval"].includes(
-                      t.status,
-                    )
-                      ? {
-                          label: tr("Видалити завдання"),
-                          icon: "trash",
-                          danger: true,
-                          onSelect: () => setConfirm("delete"),
-                        }
-                      : null,
-                    {
-                      label: tr("Закрити"),
-                      icon: "chevronLeft",
-                      onSelect: onClose,
-                    },
-                  ]}
+                <TaskActions
+                  task={t}
+                  context={context}
+                  run={run}
+                  busy={busy}
+                  onCompleted={onClose}
+                  blockedChildren={d.incomplete_children}
                 />
+                {menuItems.length > 0 && (
+                  <TasksDropdownMenu label={tr("Дії із завданням")} items={menuItems} />
+                )}
               </div>
             </div>
             <div className="task-workspace-badges">
@@ -287,14 +323,6 @@ export default function TaskDetailsDialog({
                 {tr("Завдання видалено. Дані доступні лише для перегляду.")}
               </p>
             )}
-            <TaskActions
-              task={t}
-              context={context}
-              run={run}
-              busy={busy}
-              onCompleted={onClose}
-              blockedChildren={d.incomplete_children}
-            />
           </header>
           <div className="task-workspace-body">
             <div className="task-workspace-main">
@@ -334,7 +362,7 @@ export default function TaskDetailsDialog({
                   zone={zone}
                 />
               </Section>
-              {(d.checklist.length > 0 || editable) && (
+              {(d.checklist.length > 0 || (canChecklist && !final)) && (
                 <Section
                   icon="check"
                   title={tr("Чек-лист")}
@@ -345,63 +373,29 @@ export default function TaskDetailsDialog({
                       : null
                   }
                 >
-                  <ul className="task-checklist">
-                    {d.checklist.map((c) => (
-                      <li key={c.id}>
-                        <label className="tk-check">
-                          <input
-                            type="checkbox"
-                            checked={c.completed}
-                            disabled={busy || Boolean(t.deleted_at)}
-                            onChange={(e) =>
-                              run("checklist_toggle", {
-                                task_id: t.id,
-                                version: t.version,
-                                item_id: c.id,
-                                completed: e.target.checked,
-                              })
-                            }
-                          />
-                          <span className={c.completed ? "is-done" : ""}>
-                            {c.text}
-                          </span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                  {editable && (
-                    <form
-                      className="tk-form task-inline-form"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const f = e.currentTarget;
-                        run("checklist_add", {
-                          task_id: t.id,
-                          version: t.version,
-                          text: new FormData(f).get("text"),
-                        }).then((ok) => ok && f.reset());
-                      }}
-                    >
-                      <input
-                        name="text"
-                        required
-                        maxLength={2000}
-                        aria-label={tr("Новий пункт переліку")}
-                        placeholder={tr("Новий пункт переліку")}
-                      />
-                      <TasksButton type="submit" size="sm" disabled={busy}>
-                        {tr("Додати пункт")}
-                      </TasksButton>
-                    </form>
-                  )}
+                  <ChecklistSection
+                    task={t}
+                    items={d.checklist}
+                    canEdit={canChecklist && !final}
+                    canToggle={canToggle && !final}
+                    run={run}
+                    busy={busy}
+                  />
                 </Section>
               )}
               <Section
                 icon="paperclip"
                 title={tr("Вкладення")}
                 id="task-section-attachments"
-                count={d.attachments.length || null}
+                count={d.attachments.length + (d.template_attachments?.length || 0) || null}
               >
+                {d.template_attachments?.length > 0 && (
+                  // D-63: files of the recurring template, read-only in this instance
+                  <div className="task-template-files">
+                    <small className="tk-muted">{tr("З шаблону періодичного завдання")}</small>
+                    <TaskAttachments task={t} attachments={d.template_attachments.map((f) => ({ ...f, can_remove: false }))} canAttach={false} run={run} busy={busy} zone={zone} />
+                  </div>
+                )}
                 <TaskAttachments
                   task={t}
                   attachments={d.attachments}
@@ -442,9 +436,10 @@ export default function TaskDetailsDialog({
                   zone={zone}
                 />
               </Section>
-              <Section
+              <CollapsibleSection
                 icon="history"
                 title={tr("Активність")}
+                count={d.events_total ?? d.events.length}
                 id="task-section-activity"
               >
                 <ActivityTimeline
@@ -469,7 +464,7 @@ export default function TaskDetailsDialog({
                     }
                   }}
                 />
-              </Section>
+              </CollapsibleSection>
             </div>
             <aside className="task-workspace-props">
               <dl className="task-props">
@@ -478,6 +473,9 @@ export default function TaskDetailsDialog({
                     status={t.status}
                     deleted={Boolean(t.deleted_at)}
                   />
+                  {editable && (backlog || ["unplanned", "planned"].includes(t.status)) && t.urgency === "normal" && (
+                    <BacklogControl task={t} people={people} zone={zone} run={run} busy={busy} />
+                  )}
                   {t.status === "in_progress" && perms.work && (
                     <TasksButton
                       size="sm"
@@ -518,7 +516,7 @@ export default function TaskDetailsDialog({
                   ) ? (
                     <select
                       aria-label={tr("Новий виконавець")}
-                      value={t.assigned_to_employee_id}
+                      value={t.assigned_to_employee_id ?? ""}
                       disabled={busy}
                       onChange={(e) =>
                         run("assign", {
@@ -528,6 +526,11 @@ export default function TaskDetailsDialog({
                         })
                       }
                     >
+                      {t.assigned_to_employee_id == null && (
+                        <option value="" disabled>
+                          {tr("Не призначено")}
+                        </option>
+                      )}
                       {!people.some(
                         (p) => p.id === t.assigned_to_employee_id,
                       ) &&
@@ -572,7 +575,7 @@ export default function TaskDetailsDialog({
                         aria-label={tr("Дедлайн")}
                         name="deadline"
                         type="datetime-local"
-                        required
+                        required={!backlog}
                         defaultValue={
                           t.deadline_at ? toLocalInput(t.deadline_at, zone) : ""
                         }
@@ -648,10 +651,11 @@ export default function TaskDetailsDialog({
                       <TasksButton
                         type="button"
                         className="task-crumb"
+                        title={`#${d.parent.id} ${d.parent.title}`}
                         onClick={() => open(d.parent)}
                       >
                         <span className="task-tree-id">#{d.parent.id}</span>{" "}
-                        {d.parent.title}
+                        <span className="task-crumb-text">{d.parent.title}</span>
                       </TasksButton>
                       {editable && (
                         <TasksButton
@@ -710,12 +714,26 @@ export default function TaskDetailsDialog({
                       </TasksButton>
                     ))}
                 </Property>
-                <Property label={tr("Циклічність")} icon="repeat">
-                  <TasksRecurrenceControl
-                    readOnly
-                    value={t.source_metadata?.recurrence}
-                  />
-                </Property>
+                {t.recurring_template_id ? (
+                  // РБ-022 / РБ-024: an instance links to its recurring template instead of carrying a rule itself
+                  <Property label={tr("Періодичне завдання")} icon="repeat">
+                    <span>
+                      {tr("Екземпляр на {date}", { date: String(t.recurring_occurrence || "").split("-").reverse().join(".") })}
+                      {t.source_metadata?.recurring?.group && <small className="tk-muted"> · ↑ {t.source_metadata.recurring.group.title}</small>}
+                    </span>
+                    {onOpenTemplate && (
+                      <TasksButton size="sm" variant="link" icon="open" onClick={() => onOpenTemplate(t.recurring_template_id)}>
+                        {tr("Відкрити шаблон")}
+                      </TasksButton>
+                    )}
+                    {t.recurring_edited && <small className="tk-muted">{tr("Змінено вручну: зміни шаблону цей екземпляр не оновлюють.")}</small>}
+                  </Property>
+                ) : t.source_metadata?.recurrence?.frequency && t.source_metadata.recurrence.frequency !== "none" ? (
+                  // legacy rule kept read-only on old tasks until the РБ-022 migration links them to a template
+                  <Property label={tr("Циклічність")} icon="repeat">
+                    <TasksRecurrenceControl readOnly value={t.source_metadata.recurrence} />
+                  </Property>
+                ) : null}
                 <Property label={tr("Залежності")} icon="link">
                   {d.dependencies.length ? (
                     <ul className="task-dependency-list">
@@ -724,10 +742,11 @@ export default function TaskDetailsDialog({
                           <TasksButton
                             type="button"
                             className="task-crumb"
+                            title={`#${d.id} ${d.title}`}
                             onClick={() => open(d)}
                           >
                             <span className="task-tree-id">#{d.id}</span>{" "}
-                            {d.title}
+                            <span className="task-crumb-text">{d.title}</span>
                           </TasksButton>
                           <StatusBadge status={d.status} />
                         </li>
@@ -901,31 +920,14 @@ export default function TaskDetailsDialog({
         />
       )}
       {confirm === "delete" && t && (
-        <TasksConfirmationDialog
-          danger
-          title={tr("Видалити завдання?")}
-          text={tr(
-            "«{name}» буде видалено зі списків. Історію активності буде збережено.",
-            { name: t.title },
-          )}
-          details={
-            d.progress?.total ? (
-              <p className="tk-inline-error">
-                {tr(
-                  "У завдання є підзавдання ({count}). Спочатку перенесіть або видаліть їх — ієрархія не видаляється цілком.",
-                  { count: d.progress.total },
-                )}
-              </p>
-            ) : null
-          }
-          confirmLabel={tr("Видалити")}
+        <DeleteTaskDialog
+          task={t}
+          run={run}
           busy={busy}
           onCancel={() => setConfirm(null)}
-          onConfirm={async () => {
-            if (await run("delete", { task_id: t.id, version: t.version })) {
-              setConfirm(null);
-              onClose();
-            }
+          onDone={() => {
+            setConfirm(null);
+            onClose();
           }}
         />
       )}

@@ -18,23 +18,20 @@ async function workDatabase(){
  return {db,as,cmd,details,sql}
 }
 
-test('deletion policy: a parent with subtasks is refused and nothing in its hierarchy is deleted',async t=>{
+// РБ-020 (task2.md) supersedes the D-1/D-26 policy «a parent with subtasks is refused»: deleting a task now soft-deletes
+// its whole active hierarchy in one restorable operation (detailed coverage: tests/plan2-trash.test.mjs).
+test('deletion policy (РБ-020): a parent deletes its whole hierarchy softly; unauthorized users are refused',async t=>{
  const {db,as,cmd,details,sql}=await workDatabase();t.after(()=>db.close());await as(2)
  const parent=await cmd('create',{title:'Parent'}),child=await cmd('create',{title:'Child',parent_task_id:parent.id}),grand=await cmd('create',{title:'Grandchild',parent_task_id:child.id})
- const snapshot=async()=>sql('SELECT id,status,deleted_at,parent_task_id,version FROM public."Tasks" WHERE id = ANY($1) ORDER BY id',[[parent.id,child.id,grand.id]])
+ const snapshot=async()=>sql('SELECT id,status,deleted_at,parent_task_id,deletion_id FROM public."Tasks" WHERE id = ANY($1) ORDER BY id',[[parent.id,child.id,grand.id]])
  const before=await snapshot()
- await as(2);await assert.rejects(cmd('delete',{task_id:parent.id,version:parent.version}),/TASK_HAS_SUBTASKS/)
- await assert.rejects(cmd('delete',{task_id:child.id,version:child.version}),/TASK_HAS_SUBTASKS/)
+ await as(1);await assert.rejects(cmd('delete',{task_id:grand.id,version:grand.version}),/TASKS_DENIED/)
  assert.deepEqual(await snapshot(),before,'a refused delete changes no row in the hierarchy')
  assert.equal((await sql('SELECT count(*)::int c FROM public."Task_events" WHERE event_type=$1',['TASK_DELETED']))[0].c,0)
- await as(1);await assert.rejects(cmd('delete',{task_id:grand.id,version:grand.version}),/TASKS_DENIED/)
- // leaf first: deleting the grandchild is a soft delete of that row only
- await as(2);await cmd('delete',{task_id:grand.id,version:grand.version})
- let rows=await snapshot();assert.ok(rows.find(r=>r.id===grand.id).deleted_at);assert.equal(rows.find(r=>r.id===child.id).deleted_at,null);assert.equal(rows.find(r=>r.id===parent.id).deleted_at,null)
- await as(2);await assert.rejects(cmd('delete',{task_id:parent.id,version:parent.version}),/TASK_HAS_SUBTASKS/,'the child still blocks the parent')
- await cmd('delete',{task_id:child.id,version:(await details(child.id)).task.version})
- await cmd('delete',{task_id:parent.id,version:(await details(parent.id)).task.version})
- rows=await snapshot();assert.equal(rows.length,3,'soft delete keeps every row');assert.ok(rows.every(r=>r.deleted_at))
+ await as(2);const r=await cmd('delete',{task_id:parent.id,version:(await details(parent.id)).task.version,expected_subtasks:2})
+ assert.equal(r.subtasks,2)
+ const rows=await snapshot();assert.equal(rows.length,3,'soft delete keeps every row');assert.ok(rows.every(x=>x.deleted_at&&x.deletion_id===r.deletion_id))
+ assert.deepEqual(rows.map(x=>x.parent_task_id),[null,parent.id,child.id],'the hierarchy itself is preserved for restore')
 })
 
 test('reassignment notifies the new assignee and relevant people, never the actor or a merely previous assignee',async t=>{
@@ -70,7 +67,7 @@ test('reassignment notifies the new assignee and relevant people, never the acto
  const countBefore=(await sql('SELECT count(*)::int c FROM public."Task_notifications"'))[0].c
  await as(2);const back=await cmd('assign',{task_id:task.id,version:cur.version,assigned_to_employee_id:null});assert.equal(back.assigned_to_employee_id,5)
  assert.equal((await sql('SELECT count(*)::int c FROM public."Task_notifications"'))[0].c,countBefore)
- await assert.rejects(sql('UPDATE public."Tasks" SET assigned_to_employee_id=NULL WHERE id=$1',[task.id]),/null value/)
+ await assert.rejects(sql('UPDATE public."Tasks" SET assigned_to_employee_id=NULL WHERE id=$1',[task.id]),/null value|tasks_assignee_outside_backlog/)
  // every assignment notification is unique per event and recipient
  assert.equal((await sql('SELECT count(*)::int c FROM (SELECT event_id,recipient_employee_id FROM public."Task_notifications" GROUP BY 1,2 HAVING count(*)>1) x'))[0].c,0)
 })

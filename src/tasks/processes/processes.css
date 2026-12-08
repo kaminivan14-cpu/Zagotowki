@@ -15,22 +15,17 @@
   min-width: 180px;
   max-width: 300px;
 }
+/* Row actions: one aligned, non-wrapping group — view, launch and the «⋯» menu (edit / duplicate / archive). */
 .process-row-actions {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 6px;
-  flex-wrap: wrap;
-  min-width: 200px;
+  flex-wrap: nowrap;
 }
-.process-row-actions button {
-  padding: 6px 10px;
-  font-size: 0.9rem;
-  min-height: 40px;
-}
-.process-row-actions summary {
-  padding: 6px 12px;
-}
-.process-row-actions details button {
-  display: block;
+.work-shell .process-row-actions .tk-btn {
+  flex: none;
+  white-space: nowrap;
 }
 .process-operational-stage {
   border: 1px solid var(--tk-border);
@@ -303,7 +298,7 @@
   border-radius: 9px;
   padding: 10px;
   min-height: 42px;
-  background: #fff;
+  background-color: #fff;
   max-width: 100%;
 }
 .process-filters input[type="search"] {
@@ -412,18 +407,6 @@
   color: var(--tk-text-3);
   font-size: 13px;
 }
-.process-row-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.process-row-actions details {
-  position: relative;
-}
-.process-row-actions summary {
-  cursor: pointer;
-  padding: 10px;
-}
 .process-options {
   position: absolute;
   z-index: 40;
@@ -476,33 +459,211 @@
   border-radius: 4px;
   margin: 6px 0 2px;
 }
-.process-row-actions .process-options {
+/* The actions column stays visible at the right edge while the wide table scrolls horizontally. */
+.work-shell .admin-table-wrap:not(.process-grid-view) .process-list :is(th, td):last-child {
+  position: sticky;
   right: 0;
+  z-index: 1;
+  background: var(--tk-surface);
+  box-shadow: -1px 0 0 var(--tk-border);
 }
-.process-grid-view table,
-.process-grid-view tbody {
-  display: block;
+.work-shell .admin-table-wrap:not(.process-grid-view) .process-list th:last-child {
+  background: var(--tk-bg);
+  z-index: 2;
 }
-.process-grid-view table {
-  min-width: 0 !important;
+.process-view-toggle {
+  display: inline-flex;
+  gap: 4px;
 }
-.process-grid-view thead {
-  display: none;
-}
-.process-grid-view tbody {
+/* ===== Card view (owner request 2026-11-30 «make better design for cards») =====
+   Real cards instead of restyled table rows: equal-height cards in a responsive grid, labelled facts, actions pinned
+   to the bottom so they line up across a row. */
+.process-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.process-grid-view tr {
+.process-cards > li {
+  display: flex;
+  min-width: 0;
+}
+.process-card {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  background: var(--tk-surface);
   border: 1px solid var(--tk-border);
-  border-radius: 12px;
+  border-radius: 14px;
+  box-shadow: var(--tk-shadow);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
-.process-grid-view td {
-  border: 0 !important;
-  padding: 6px 14px !important;
+.process-card:hover {
+  border-color: var(--tk-border-strong);
+  box-shadow: 0 8px 22px rgba(20, 40, 74, 0.1);
+}
+.process-card-head {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+}
+.process-card-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--tk-primary-soft);
+  color: var(--tk-primary);
+  font-size: 18px;
+}
+.process-card-title {
+  min-width: 0;
+  align-self: center;
+}
+.tasks-app.work-shell .process-card h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--tk-text);
+  overflow-wrap: anywhere;
+}
+.process-card-title small {
+  display: block;
+  margin-top: 2px;
+  color: var(--tk-text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.process-card-head .process-badge {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.process-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.process-card-chips :is(.process-category, .process-badge) {
+  padding: 4px 10px;
+}
+.process-launch-type {
+  background: var(--tk-bg);
+  color: var(--tk-text-2);
+}
+.process-card-goal {
+  /* two lines, the same height on every card so the facts and actions line up */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-height: 3em;
+  margin: 0;
+  color: var(--tk-text-2);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.process-card-goal.is-empty {
+  color: var(--tk-text-3);
+  font-style: italic;
+}
+.process-card-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 8px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--tk-text-3);
+}
+.process-card-progress strong {
+  color: var(--tk-text);
+  font-size: 14px;
+}
+.process-card-progress progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  accent-color: #20b878;
+}
+.process-card-progress progress::-webkit-progress-bar {
+  background: var(--tk-border);
+}
+.process-card-progress progress::-webkit-progress-value {
+  background: #20b878;
+}
+.process-card-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--tk-border);
+}
+.process-card-facts > div {
+  min-width: 0;
+}
+.process-card-facts dt {
+  color: var(--tk-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.process-card-facts dd {
+  margin: 3px 0 0;
+  color: var(--tk-text);
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.process-card-facts dd.is-empty {
+  color: var(--tk-text-3);
+  font-weight: 400;
+}
+.process-card-foot {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--tk-border);
+}
+.process-card-foot .process-row-actions {
+  justify-content: stretch;
+}
+/* (0,4,0): beats `.work-shell .process-row-actions .tk-btn { flex: none }` — the two buttons share the width, the
+   «⋯» menu keeps its size. */
+.tasks-app.work-shell .process-card-foot .process-row-actions > .tk-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+}
+.process-card-foot .process-row-actions > .tk-menu {
+  flex: none;
+}
+/* Template states in the card header */
+.status-published {
+  background: #e2f9ed;
+  color: #148954;
+}
+.status-draft {
+  background: var(--tk-warning-soft);
+  color: #92400e;
+}
+.status-archived {
+  background: var(--tk-bg);
+  color: var(--tk-text-3);
 }
 .tasks-app .tasks-dialog:has(.process-wizard),
 dialog.tasks-dialog:has(.process-wizard) {
@@ -738,7 +899,7 @@ dialog.tasks-dialog:has(.process-launch-wizard) {
   border-radius: 7px;
   padding: 9px;
   font-size: 13px;
-  background: white;
+  background-color: white;
   color: var(--tk-text);
   max-width: 100%;
   min-width: 0;
@@ -833,15 +994,54 @@ dialog.tasks-dialog:has(.process-launch-wizard) {
   color: var(--tk-text-3);
   flex: 1;
 }
+/* Stage settings: labelled fields on one aligned row (name · description · deadline) with the move/delete
+   actions grouped at the end; the row wraps into two lines on narrower dialogs. */
 .process-stage-controls {
-  display: flex;
-  gap: 6px;
-  padding: 10px 0;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(200px, 1.6fr) minmax(150px, 0.8fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 14px 2px 12px;
 }
-.process-stage-controls input {
-  flex: 1;
-  min-width: 130px;
+.tasks-app .process-stage-controls label.tk-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.tasks-app .process-stage-controls label.tk-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+}
+.process-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.work-shell .process-stage-actions .tk-btn {
+  flex: none;
+  min-height: 36px;
+}
+.work-shell .process-stage-actions .tk-btn-icon {
+  width: 36px;
+}
+@media (max-width: 1100px) {
+  .process-stage-controls {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .process-stage-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 600px) {
+  .process-stage-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .process-stage-table {
   overflow: visible;
@@ -861,11 +1061,43 @@ dialog.tasks-dialog:has(.process-launch-wizard) {
   width: 40px;
 }
 .process-stage-table th:last-child {
-  width: 76px;
+  width: 156px;
 }
 .process-stage-table td {
   padding: 7px 4px;
   vertical-align: top;
+}
+/* Task rows: every control starts on the same top line (the shared table rule centres cells vertically, which
+   left inputs, the duration pair and the action buttons at different heights). (0,5,2) beats that rule. */
+.tasks-app.work-shell .process-wizard .process-stage-table table:not(.tk-table) td {
+  vertical-align: top;
+  padding: 10px 6px;
+}
+.tasks-app.work-shell .process-wizard .process-stage-table table:not(.tk-table) td:first-child {
+  padding-top: 18px;
+  color: var(--tk-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.process-task-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.work-shell .process-task-actions .tk-btn-icon {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+}
+.process-duration {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.process-duration small {
+  color: var(--tk-text-3);
+  font-size: 11px;
+  line-height: 1.3;
 }
 .process-stage-table input,
 .process-stage-table textarea,
@@ -1459,4 +1691,26 @@ dialog.tasks-dialog:has(.process-launch-wizard) {
 }
 .work-shell .process-stepper .tk-btn:hover:not(:disabled) {
   background: var(--tk-bg);
+}
+/* Wizard stepper (2026-11-22): every step reserves the 4px underline, so the number circle and label of the active
+   step sit on the same line as the others; on narrow dialogs the steps share the width and wrap their labels instead
+   of overflowing both edges of the centred row. */
+.process-stepper button {
+  display: inline-flex;
+  align-items: center;
+  border-bottom: 4px solid transparent;
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  .process-stepper {
+    justify-content: stretch;
+  }
+  .process-stepper button {
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: flex-start;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+  }
 }

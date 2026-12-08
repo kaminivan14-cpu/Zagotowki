@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFile, mkdir } from "node:fs/promises";
+import { layoutIssues } from "./layout-audit.js";
 const sample = JSON.parse(
   await readFile("tests/fixtures/new-menu-process.json", "utf8"),
 );
@@ -9,6 +10,7 @@ async function setup(
     admin = true,
     processRead = false,
     accessError = false,
+    accessMissing = false,
     productionDepartment = false,
     diagramDoc = sample,
   } = {},
@@ -112,14 +114,24 @@ async function setup(
       args = req.postDataJSON() || {};
     calls.push({ name, args });
     let data;
+    // РБ-028 (202611190006) is absent on this mocked server: answer like PostgREST for a missing function, so the legacy invite flow is used
+    if (name === "tasks_employee_access")
+      return r.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "PGRST202", message: "Could not find the function public.tasks_employee_access", details: null, hint: null }) });
     if (name === "user") data = user;
     else if (name === "auth_employee_profile")
       data = [{ ...employees[0], auth_user_id: user.id }];
     else if (name === "auth_capabilities") data = caps;
+    // a transient lookup failure (the invitation form must stay available; the backend remains the gate)
     else if (name === "auth_email_access" && accessError)
       return r.fulfill({
+        status: 503,
+        json: { code: "PGRST000", message: "temporarily unavailable" },
+      });
+    // a server with neither access backend (UAT before 202611190006): PostgREST reports the function missing
+    else if (name === "auth_email_access" && accessMissing)
+      return r.fulfill({
         status: 404,
-        json: { code: "PGRST202", message: "missing RPC" },
+        json: { code: "PGRST202", message: "Could not find the function public.auth_email_access" },
       });
     else if (name === "auth_email_access")
       data = [
@@ -291,6 +303,7 @@ for (const width of [375, 768, 1024, 1440])
   }) => {
     await page.setViewportSize({ width, height: 1000 });
     const calls = await setup(page, { productionDepartment: true });
+    await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
     await page
       .getByRole("button", { name: "Адмін панель", exact: true })
       .click();
@@ -371,7 +384,7 @@ test("existing template stages can reorder by keyboard; draft remains same templ
   const calls = await setup(page);
   await openProcesses(page);
   await page.getByLabel(`Дії: ${sample.name}`).click();
-  await page.getByRole("button", { name: "Редагувати", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Редагувати", exact: true }).click();
   const d = page.getByRole("dialog");
   await d.getByRole("button", { name: /Етапи та завдання/ }).click();
   await d
@@ -532,6 +545,7 @@ for (const width of [375, 768, 1440])
   test(`email invite for manager in Admin ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const calls = await setup(page, { productionDepartment: true });
+    await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
     await page
       .getByRole("button", { name: "Адмін панель", exact: true })
       .click();
@@ -554,6 +568,7 @@ test("invitation remains available in Actions on access RPC failure and success 
   page,
 }) => {
   const calls = await setup(page, { accessError: true });
+  await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
   await page
     .getByRole("button", {
       name: "\u0410\u0434\u043c\u0456\u043d \u043f\u0430\u043d\u0435\u043b\u044c",
@@ -594,7 +609,43 @@ test("invitation remains available in Actions on access RPC failure and success 
   expect(calls.filter((c) => c.name === "invite-employee")).toHaveLength(1);
 });
 
+test("server without any access backend: no invitation controls and no repeated PGRST202 requests", async ({
+  page,
+}) => {
+  const calls = await setup(page, { accessMissing: true });
+  await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
+  await page.getByRole("button", { name: "Адмін панель", exact: true }).click();
+  const row = page.getByRole("row").filter({ hasText: "Олена" });
+  await expect(row.getByRole("button", { name: "Редагувати" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Запросити", exact: true })).toHaveCount(0);
+  await expect(row.getByText("Не вдалося перевірити доступ")).toHaveCount(0);
+  // the missing feature is explained, not silently dropped
+  await expect(page.getByRole("status").filter({ hasText: "ще не встановлені на цьому сервері" })).toBeVisible();
+  // switching admin tabs and back does not probe the missing functions again
+  await page.getByRole("button", { name: "Довідники", exact: true }).click();
+  await page.getByRole("button", { name: "Працівники", exact: true }).click();
+  await expect(row.getByRole("button", { name: "Редагувати" })).toBeVisible();
+  expect(calls.filter((c) => c.name === "tasks_employee_access")).toHaveLength(1);
+  expect(calls.filter((c) => c.name === "auth_email_access")).toHaveLength(1);
+});
+
+for (const width of [375, 768, 1280, 1920])
+  test(`responsive audit ${width}: Admin employees table with legacy invitations and without any access backend`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await setup(page);
+    await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
+    await page.getByRole("button", { name: "Адмін панель", exact: true }).click();
+    await expect(page.getByRole("row").filter({ hasText: "Олена" })).toBeVisible();
+    expect(await layoutIssues(page)).toEqual([]);
+    await page.getByRole("row").filter({ hasText: "Олена" }).getByRole("button", { name: "Редагувати" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    expect(await layoutIssues(page)).toEqual([]);
+  });
+
 async function openProcesses(page) {
+  await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
   await page.getByRole("button", { name: "Адмін панель", exact: true }).click();
   await page.getByRole("button", { name: "Процеси", exact: true }).click();
 }
@@ -648,6 +699,8 @@ for (const width of [375, 768, 1440])
       .getByRole("button", { name: "Переглянути", exact: true })
       .click();
     await expect(page.locator(".process-operational-stage")).toHaveCount(7);
+    // the view is sized by its content: it must not collapse to a strip (Safari 18, 2026-11-30)
+    expect(await layoutIssues(page)).toEqual([]);
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Закрити", exact: true })
@@ -906,6 +959,66 @@ for (const width of [375, 768, 1440])
     });
   });
 
+// Safari 18 sends the click that ends a drag to the common ancestor of the press and the release, not to the handle
+// that captured the pointer. Chromium is made to do the same here: that click must not cancel the selection, so the
+// next Escape only leaves the change mode and the wizard stays open (owner report 2026-11-30).
+test("diagram: the click that ends a handle drag (Safari click target) keeps the selection; Escape keeps the wizard", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await setup(page);
+  await openProcesses(page);
+  await createWizard(page, "Safari");
+  const d = page.getByRole("dialog");
+  await d.getByRole("button", { name: "Назад", exact: true }).click();
+  for (const [number, name] of [
+    ["1.2", "Second"],
+    ["1.3", "Third"],
+  ]) {
+    await d.getByRole("button", { name: "＋ Додати завдання", exact: true }).click();
+    await d.getByLabel(`Назва завдання ${number}`).fill(name);
+  }
+  await d.getByRole("button", { name: "Далі →" }).click();
+  await d.getByRole("button", { name: "Вмістити", exact: true }).click();
+  const edges = d.locator(".process-connector-hit"),
+    nodes = d.locator(".process-graph-node"),
+    handle = d.getByRole("button", { name: "Змінити наступне завдання", exact: true });
+  await expect(edges).toHaveCount(2);
+  await edges.last().focus();
+  await page.keyboard.press("Enter");
+  await expect(handle).toBeVisible();
+  // one trusted click inside the diagram is redirected to the canvas, as Safari 18 does
+  await page.evaluate(() => {
+    window.__retargeted = false;
+    window.addEventListener(
+      "click",
+      function retarget(e) {
+        const canvas = e.target instanceof Element && e.target.closest(".process-graph-canvas");
+        if (!e.isTrusted || !canvas) return;
+        window.removeEventListener("click", retarget, true);
+        e.stopImmediatePropagation();
+        window.__retargeted = true;
+        canvas.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      },
+      true,
+    );
+  });
+  await handle.evaluate((h) => h.scrollIntoView({ block: "center" }));
+  const a = await handle.boundingBox(),
+    b = await nodes.first().boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.__retargeted)).toBe(true);
+  await expect(d.getByText("Залежності не можуть утворювати коло.", { exact: true })).toBeVisible();
+  await expect(handle).toBeVisible(); // the edge stays selected for another try
+  await page.keyboard.press("Escape");
+  await expect(handle).toHaveCount(0);
+  await expect(d).toBeVisible();
+  await expect(d.getByRole("button", { name: "Зберегти як чернетку", exact: true })).toBeVisible();
+});
+
 test("large saved diagram remains readable and supports zoom pan and keyboard cancellation", async ({
   page,
 }) => {
@@ -928,8 +1041,9 @@ test("large saved diagram remains readable and supports zoom pan and keyboard ca
   };
   await setup(page, { diagramDoc: definition });
   await openProcesses(page);
-  await page.locator(".process-summary details summary").click();
-  await page.getByRole("button", { name: "Редагувати", exact: true }).click();
+  // Row actions «⋯» menu (Редагувати / Дублювати / Архівувати) is a TasksDropdownMenu.
+  await page.locator(".process-summary").getByRole("button", { name: /^Дії: / }).click();
+  await page.getByRole("menuitem", { name: "Редагувати", exact: true }).click();
   const d = page.getByRole("dialog");
   await d.getByRole("button", { name: /3 Діаграма процесу/ }).click();
   await expect(d.locator(".process-graph-node")).toHaveCount(40);
@@ -1032,8 +1146,9 @@ test("saved process stage headers and collapse controls stay in their own areas"
   await page.setViewportSize({ width: 1440, height: 1000 });
   await setup(page);
   await openProcesses(page);
-  await page.locator(".process-summary details summary").click();
-  await page.getByRole("button", { name: "Редагувати", exact: true }).click();
+  // Row actions «⋯» menu (Редагувати / Дублювати / Архівувати) is a TasksDropdownMenu.
+  await page.locator(".process-summary").getByRole("button", { name: /^Дії: / }).click();
+  await page.getByRole("menuitem", { name: "Редагувати", exact: true }).click();
   const d = page.getByRole("dialog");
   await d.getByRole("button", { name: /3 Діаграма процесу/ }).click();
   await expect(d.locator(".process-graph-band")).toHaveCount(
@@ -1134,6 +1249,7 @@ test("Processes is a permission-gated top-level view independent of Admin", asyn
     "Планування",
     "Процеси",
     "Завдання",
+    "Періодичні завдання",
   ]);
   // Admin moved to the header (РБ-002); Reports/Schedule hidden (У-006)
   await expect(
@@ -1147,13 +1263,17 @@ test("Processes is a permission-gated top-level view independent of Admin", asyn
   await expect(
     nav.getByRole("button", { name: "Процеси", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  // The admin panel entry lives in the account menu and is marked aria-current while that screen is open.
+  await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Адмін панель", exact: true }),
-  ).toHaveAttribute("aria-pressed", "false");
+  ).not.toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "Адмін панель", exact: true }).click();
+  await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Адмін панель", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  ).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Escape");
   await expect(
     page
       .getByRole("navigation", { name: "Адміністрування" })
@@ -1221,6 +1341,46 @@ test("Processes read access does not require or fetch Admin directory", async ({
     page.getByRole("button", { name: "Адмін панель", exact: true }),
   ).toHaveCount(0);
   expect(calls.some((c) => c.name === "tasks_admin_directory")).toBe(false);
+});
+
+// Safari drew the keyboard focus ring on the dialog's × after opening it with the mouse, and on the process table
+// after closing it (owner report 2026-11-30): no ring after a pointer press, a key brings it back.
+test("focus ring: none after opening and closing a dialog with the mouse; a key shows it again", async ({ page }) => {
+  await setup(page, { admin: false, processRead: true });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Процеси", exact: true }).click();
+  await page.getByRole("button", { name: "Переглянути", exact: true }).click();
+  const d = page.getByRole("dialog");
+  await expect(d.locator(".tk-modal-close")).toBeFocused();
+  const active = () =>
+    page.evaluate(() => ({
+      modality: document.documentElement.dataset.inputModality,
+      visible: document.activeElement.matches(":focus-visible"),
+      outline: getComputedStyle(document.activeElement).outlineStyle,
+    }));
+  expect(await active()).toMatchObject({ modality: "pointer", outline: "none" });
+  await page.keyboard.press("Tab");
+  expect(await active()).toEqual({ modality: "keyboard", visible: true, outline: "solid" });
+  // Safari keeps :focus-visible on a script-moved focus after a pointer press; Chromium does not. A synthetic press
+  // switches only our modality, so the element still matches :focus-visible here, as in Safari: no ring.
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+  expect(await active()).toEqual({ modality: "pointer", visible: true, outline: "none" });
+  await d.locator(".tk-modal-close").click();
+  await expect(d).toHaveCount(0);
+  expect((await active()).outline).toBe("none");
+  // text fields keep their focus look after a pointer press (it shows where typing goes): same as after a key
+  const search = page.getByLabel("Пошук за назвою та описом");
+  await search.click();
+  const look = () =>
+    search.evaluate((e) => {
+      const s = getComputedStyle(e);
+      return [document.documentElement.dataset.inputModality, s.outlineStyle, s.outlineColor, s.boxShadow, s.borderColor];
+    });
+  const [pointerModality, ...afterPointer] = await look();
+  await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "a" })));
+  const [keyboardModality, ...afterKey] = await look();
+  expect([pointerModality, keyboardModality]).toEqual(["pointer", "keyboard"]);
+  expect(afterPointer).toEqual(afterKey);
 });
 
 for (const width of [375, 768, 1440])
@@ -1293,6 +1453,135 @@ for (const width of [375, 768, 1440])
     ).toBe(true);
   });
 
+// Card view (owner request 2026-11-30 «make better design for cards»): real cards with a status, chips, the goal
+// (two lines), labelled facts and the actions at the bottom, lined up across a row; nothing overflows.
+for (const width of [375, 768, 1440])
+  test(`process cards: labelled facts, status, goal and aligned actions ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await setup(page);
+    const version = (id, status, definition) => ({
+      id,
+      template_id: id,
+      number: 1,
+      status,
+      updated_at: "2026-10-26T12:00:00Z",
+      definition: { ...sample, ...definition },
+    });
+    await page.route("**/rest/v1/rpc/tasks_processes", (route) =>
+      route.fulfill({
+        json: {
+          templates: [
+            { id: 1, name: "Введення нового меню" },
+            { id: 2, name: "Новий процес" },
+            { id: 3, name: "Щотижнева інвентаризація" },
+          ],
+          versions: [
+            version(1, "draft", {
+              goal: "Підготовка, запуск і контроль нового меню. ".repeat(6),
+            }),
+            version(2, "published", { goal: "", description: "" }),
+            version(3, "published", { goal: "Порахувати залишки", launch_type: "automatic" }),
+          ],
+          instances: [
+            {
+              id: 9,
+              name: "Меню осінь",
+              version_id: 2,
+              owner_employee_id: 1,
+              starts_on: "2026-10-01",
+              deadline: "2099-12-31",
+              created_at: "2026-10-01T08:00:00Z",
+              tasks: [
+                { id: 1, status: "completed" },
+                { id: 2, status: "planned" },
+                { id: 3, status: "planned" },
+                { id: 4, status: "planned" },
+              ],
+            },
+          ],
+          roles: ["owner", "manager"],
+          positions: ["Керівник", "Кухар"],
+        },
+      }),
+    );
+    await page.getByRole("button", { name: "Процеси", exact: true }).click();
+    await page.getByRole("button", { name: "Картки", exact: true }).click();
+    const grid = page.locator(".process-grid-view"),
+      cards = grid.locator(".process-card");
+    await expect(cards).toHaveCount(3);
+    await expect(grid.locator("table")).toHaveCount(0);
+    const card = (name) => cards.filter({ has: page.getByRole("heading", { name, exact: true }) });
+    const facts = (c) =>
+      c.locator(".process-card-facts > div").evaluateAll((ds) =>
+        ds.map((d) => [d.querySelector("dt").textContent, d.querySelector("dd").textContent]),
+      );
+    // every value has a label (the old cards showed bare «7», «32» and dates)
+    const draft = card("Введення нового меню");
+    await expect(draft.locator(".process-card-head .process-badge")).toHaveText("Чернетка");
+    await expect(draft.locator(".process-card-chips")).toContainText("▷ Вручну");
+    const draftFacts = await facts(draft);
+    expect(draftFacts.map(([label]) => label)).toEqual(["Відповідальний", "Етапи", "Завдання", "Оновлено"]);
+    expect(draftFacts.slice(1)).toEqual([["Етапи", "7"], ["Завдання", "32"], ["Оновлено", "26.10.2026"]]);
+    await expect(card("Новий процес").locator(".process-card-goal")).toHaveText("Без опису");
+    await expect(card("Новий процес").locator(".process-card-head .process-badge")).toHaveText("Активний");
+    await expect(card("Щотижнева інвентаризація").locator(".process-card-chips")).toContainText("⚙ Автоматично");
+    await expect(card("Новий процес").getByRole("button", { name: "Запустити" })).toBeEnabled();
+    // the long goal is cut to two lines; cards in one row have the same height and their actions line up
+    const m = await cards.evaluateAll((cs) =>
+      cs.map((c) => {
+        const r = c.getBoundingClientRect(),
+          goal = c.querySelector(".process-card-goal"),
+          [view, start] = c.querySelectorAll(".process-card-foot .tk-btn");
+        return {
+          top: Math.round(r.top),
+          left: Math.round(r.left),
+          right: Math.round(r.right),
+          height: Math.round(r.height),
+          foot: Math.round(c.querySelector(".process-card-foot").getBoundingClientRect().top),
+          goalLines: goal.clientHeight / parseFloat(getComputedStyle(goal).lineHeight),
+          clamped: goal.scrollHeight > goal.clientHeight + 1,
+          buttons: [view.getBoundingClientRect().width, start.getBoundingClientRect().width],
+          // App.css paints every <header> as the old dark top bar: the card head must stay plain
+          head: getComputedStyle(c.querySelector(".process-card-head")).backgroundColor,
+          title: getComputedStyle(c.querySelector("h4")).color,
+        };
+      }),
+    );
+    expect(m[0].goalLines).toBeLessThanOrEqual(2.05);
+    expect(m[0].clamped).toBe(true);
+    const rows = Map.groupBy(m, (c) => c.top);
+    for (const row of rows.values()) {
+      expect(new Set(row.map((c) => c.height)).size).toBe(1);
+      expect(new Set(row.map((c) => c.foot)).size).toBe(1);
+    }
+    if (width === 375) expect(rows.size).toBe(3); // one column on a phone
+    if (width === 1440) expect(rows.size).toBe(1);
+    for (const c of m) {
+      expect(Math.abs(c.buttons[0] - c.buttons[1])).toBeLessThan(2); // «Переглянути» and «Запустити» share the width
+      expect(c.right).toBeLessThanOrEqual(width);
+      expect([c.head, c.title]).toEqual(["rgba(0, 0, 0, 0)", "rgb(15, 23, 42)"]);
+    }
+    expect(await layoutIssues(page)).toEqual([]);
+    // an active process: progress with its percentage, start date and deadline
+    await page
+      .getByRole("navigation", { name: "Перегляд процесів" })
+      .getByRole("button", { name: /^Активні процеси/ })
+      .click();
+    const active = grid.locator(".process-card");
+    await expect(active).toHaveCount(1);
+    await expect(active.locator(".process-card-head .process-badge")).toHaveText("Виконується");
+    await expect(active.locator(".process-card-progress")).toContainText("25%");
+    await expect(active.locator("progress")).toHaveAttribute("value", "25");
+    expect((await facts(active)).slice(1)).toEqual([
+      ["Дата початку", "01.10.2026"],
+      ["Дедлайн", "31.12.2099"],
+    ]);
+    await expect(active.getByRole("button", { name: "Відкрити", exact: true })).toBeVisible();
+    expect(await layoutIssues(page)).toEqual([]);
+  });
+
 for (const width of [375, 768, 1440])
   test(`PR14 tasks list and global text settings ${width}`, async ({
     page,
@@ -1336,7 +1625,8 @@ for (const width of [375, 768, 1440])
       let roots = rows.filter(
         (t) =>
           (!q.search || t.title.includes(q.search)) &&
-          (!q.priority || t.priority === q.priority),
+          (!q.priority || t.priority === q.priority) &&
+          (!q.priorities?.length || q.priorities.includes(t.priority)),
       );
       const counts = {
         all: roots.length,
@@ -1344,14 +1634,18 @@ for (const width of [375, 768, 1440])
         completed: roots.filter((t) => t.status === "completed").length,
         overdue: roots.filter((t) => t.overdue).length,
       };
+      // РБ-017 contract (202611190001): closed rows only with show_closed; tab is "active" or "overdue".
       roots = roots.filter((t) =>
-        q.tab === "completed"
-          ? t.status === "completed"
-          : q.tab === "overdue"
-            ? t.overdue
-            : q.tab === "active"
-              ? t.status !== "completed"
-              : true,
+        "show_closed" in q
+          ? (q.show_closed || t.status !== "completed") &&
+            (q.tab !== "overdue" || t.overdue)
+          : q.tab === "completed"
+            ? t.status === "completed"
+            : q.tab === "overdue"
+              ? t.overdue
+              : q.tab === "active"
+                ? t.status !== "completed"
+                : true,
       );
       const size = q.page_size || 10,
         page = roots.slice((q.page - 1) * size, q.page * size),
@@ -1364,6 +1658,7 @@ for (const width of [375, 768, 1440])
           page_size: size,
           counts,
           views: { my: 12, team: 0, relevant: 12, all: 12 },
+          show_closed: q.show_closed ?? null,
           team_available: false,
           assignees: [{ id: 1, name: "Іван" }],
         },
@@ -1372,15 +1667,17 @@ for (const width of [375, 768, 1440])
     const nav = page.getByRole("navigation", { name: "Розділи роботи" });
     await expect(nav).toBeVisible();
     const names = await nav.getByRole("button").allTextContents();
-    expect(names).toEqual(["Робота", "Планування", "Процеси", "Завдання"]);
+    expect(names).toEqual(["Робота", "Планування", "Процеси", "Завдання", "Періодичні завдання"]);
     await nav.getByRole("button", { name: "Завдання", exact: true }).click();
     // Default view «Мої завдання» (D-46, working-tree change of 2026-11-14; previously «Всі завдання», D-33).
     await expect(
       page.getByRole("heading", { name: "Мої завдання" }),
     ).toBeVisible();
-    expect(requests.at(-1)).toMatchObject({ view: "my", page_size: 10 });
+    await expect
+      .poll(() => requests.at(-1))
+      .toMatchObject({ view: "my", page_size: 10, show_closed: false });
     await expect(page.locator(".task-tree th")).toHaveCount(9);
-    await expect(page.getByText("Показано 1–10 з 12 завдань")).toBeVisible();
+    await expect(page.getByText("Показано рядки 1–10 з 12")).toBeVisible();
     await expect(page.getByText("1/2", { exact: true })).toBeVisible();
     await expect(page.getByText("Child real subtask")).toHaveCount(0);
     await page.getByLabel("Розгорнути: Smoke Task 01", { exact: true }).click();
@@ -1392,20 +1689,23 @@ for (const width of [375, 768, 1440])
     await page.getByLabel("Згорнути: Smoke Task 01", { exact: true }).click();
     await expect(page.getByText("Child real subtask")).toHaveCount(0);
     await page.getByLabel("Наступна сторінка", { exact: true }).click();
-    await expect(page.getByText("Показано 11–12 з 12 завдань")).toBeVisible();
-    await page.getByRole("button", { name: /Завершені 1/ }).click();
-    await expect(page.getByText("Показано 1–1 з 1 завдань")).toBeVisible();
-    await page.getByRole("button", { name: /Всі 13/ }).click();
-    await expect(page.getByText("Показано 1–10 з 13 завдань")).toBeVisible();
+    await expect(page.getByText("Показано рядки 11–12 з 12")).toBeVisible();
+    // РБ-017 / П-1: no «Завершені» view; «Показати закриті» adds the closed task to the same list.
+    await expect(page.getByRole("button", { name: /^Завершені/ })).toHaveCount(0);
+    await page.getByLabel("Показати закриті", { exact: true }).check();
+    await expect(page.getByRole("button", { name: /Активні та закриті 13/ })).toBeVisible();
+    await expect(page.getByText("Показано рядки 1–10 з 13")).toBeVisible();
     await page.getByPlaceholder("Пошук завдань...").fill("13");
-    await expect(page.getByText("Показано 1–1 з 1 завдань")).toBeVisible();
+    await expect(page.getByText("Показано рядки 1–1 з 1")).toBeVisible();
     await page.getByPlaceholder("Пошук завдань...").fill("");
     await page.getByRole("button", { name: "Фільтри", exact: true }).click();
     await page
       .locator(".task-list-filters")
-      .getByLabel("Пріоритет", { exact: true })
-      .selectOption("high");
-    await expect(page.getByText("Показано 1–6 з 6 завдань")).toBeVisible();
+      .getByRole("button", { name: "Пріоритет", exact: true })
+      .click();
+    await page.getByLabel("Високий", { exact: true }).check();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("Показано рядки 1–6 з 6")).toBeVisible();
     await page
       .getByLabel("Сортування", { exact: true })
       .selectOption("priority");
@@ -1420,6 +1720,8 @@ for (const width of [375, 768, 1440])
       original = await heading.evaluate((e) =>
         parseFloat(getComputedStyle(e).fontSize),
       );
+    // Personal settings live in the account menu (the header shows each destination once).
+    await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
     const gear = page.getByRole("button", {
       name: "Налаштування",
       exact: true,
@@ -1463,6 +1765,7 @@ for (const width of [375, 768, 1440])
       fullPage: true,
     });
     await page.reload();
+    await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
     await page
       .getByRole("button", { name: "Налаштування", exact: true })
       .click();
@@ -1498,6 +1801,7 @@ test("PR14 employee position is editable separately from system role and launch 
   page,
 }) => {
   const calls = await setup(page);
+  await page.getByRole("button", { name: "Обліковий запис", exact: true }).click();
   await page.getByRole("button", { name: "Адмін панель", exact: true }).click();
   await page
     .getByRole("row")
@@ -1576,4 +1880,133 @@ test("PR14 list error retry empty state and existing create dialog", async ({
       .getByRole("dialog")
       .getByRole("heading", { name: "Створити завдання", exact: true }),
   ).toBeVisible();
+});
+
+// Process builder fixes (2026-11-22): delete a task directly in Step 2 (with confirmation, reference cleanup and a live
+// stage counter), stage deletion unlocks once the stage is empty; a brand-new process shows no legacy notice.
+for (const width of [375, 1440])
+  test(`process builder: Step 2 task deletion cleans references and unlocks stage deletion ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const calls = await setup(page);
+    await openProcesses(page);
+    await createWizard(page, "Deletion");
+    const d = page.getByRole("dialog");
+    await expect(d.locator(".process-notice")).toHaveCount(0);
+    await d.getByRole("button", { name: "Назад", exact: true }).click();
+    for (const [n, title] of [["1.2", "Друге"], ["1.3", "Третє"]]) {
+      await d.getByRole("button", { name: "＋ Додати завдання", exact: true }).click();
+      await d.getByLabel(`Назва завдання ${n}`, { exact: true }).fill(title);
+      await selectRole(d, `Посада ${n}`);
+    }
+    const deps = d.getByLabel("Залежності: Третє");
+    await deps.click();
+    await deps.locator("..").getByRole("checkbox", { name: "1.1 Перевірити" }).check();
+    await deps.locator("..").getByRole("checkbox", { name: "1.2 Друге" }).check();
+    await deps.click();
+    const header = d.locator(".process-stage-builder > summary").first();
+    const deleteStage = d.getByRole("button", { name: "Видалити етап", exact: true });
+    await expect(header).toContainText("3 завдань");
+    await expect(deleteStage).toBeDisabled();
+    // the row action sits with the other task actions on one line
+    const actionTops = await d
+      .locator(".process-stage-table tbody tr")
+      .nth(1)
+      .locator(".process-task-actions .tk-btn")
+      .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    expect(actionTops).toHaveLength(4);
+    expect(new Set(actionTops).size).toBe(1);
+    // cancel keeps the task, confirm removes it
+    const confirm = page.getByRole("dialog", { name: "Видалити завдання 1.2?" });
+    await d.getByRole("button", { name: "Видалити завдання 1.2", exact: true }).click();
+    await expect(confirm).toContainText("Друге");
+    await confirm.getByRole("button", { name: "Скасувати", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(header).toContainText("3 завдань");
+    await d.getByRole("button", { name: "Видалити завдання 1.2", exact: true }).click();
+    await confirm.getByRole("button", { name: "Видалити", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(header).toContainText("2 завдань");
+    await expect(d.getByLabel("Назва завдання 1.2", { exact: true })).toHaveValue("Третє");
+    expect(await layoutIssues(page)).toEqual([]);
+    await d.getByRole("button", { name: "Зберегти як чернетку", exact: true }).click();
+    await expect
+      .poll(() => calls.some((c) => c.args.p_action === "process_create"))
+      .toBe(true);
+    const saved = calls.find((c) => c.args.p_action === "process_create").args.p_args.definition;
+    expect(saved.schema_version).toBe(3);
+    expect(saved.stages[0].tasks.map((t) => t.title)).toEqual(["Перевірити", "Третє"]);
+    expect(saved.stages[0].tasks[1].depends_on).toEqual([saved.stages[0].tasks[0].key]);
+    // emptying the stage enables its deletion
+    for (const n of ["1.2", "1.1"]) {
+      await d.getByRole("button", { name: `Видалити завдання ${n}`, exact: true }).click();
+      await page
+        .getByRole("dialog", { name: `Видалити завдання ${n}?` })
+        .getByRole("button", { name: "Видалити", exact: true })
+        .click();
+    }
+    await expect(header).toContainText("0 завдань");
+    await expect(deleteStage).toBeEnabled();
+    await deleteStage.click();
+    await expect(d.locator(".process-stage-builder")).toHaveCount(0);
+  });
+
+test("process builder: legacy notice only for existing old-format versions; a publish error is scoped to the wizard session", async ({
+  page,
+}) => {
+  const calls = await setup(page);
+  await openProcesses(page);
+  const notice = "Ця версія використовувала попередні правила призначення";
+  const message =
+    "Заповніть мету, результат, відповідальних і тривалість. При запуску вкажіть назву та дедлайн.";
+  // a genuinely legacy template (the fixture has no schema_version): notice and position re-selection stay
+  await page.getByLabel(`Дії: ${sample.name}`).click();
+  await page.getByRole("menuitem", { name: "Редагувати", exact: true }).click();
+  let d = page.getByRole("dialog");
+  await expect(d.locator(".process-notice")).toContainText(notice);
+  await d.getByRole("button", { name: "Скасувати", exact: true }).click();
+  await expect(d).toHaveCount(0);
+  // the server rejects the first publish with PROCESS_REQUIRED_FIELDS
+  let reject = true;
+  await page.route("**/rest/v1/rpc/tasks_command", async (route) => {
+    if (reject && route.request().postDataJSON().p_action === "process_publish")
+      return route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "P0001", message: "PROCESS_REQUIRED_FIELDS", details: null, hint: null }),
+      });
+    return route.fallback();
+  });
+  await createWizard(page, "Validation");
+  d = page.getByRole("dialog");
+  await expect(d.locator(".process-notice")).toHaveCount(0);
+  await d.getByRole("button", { name: "Створити шаблон процесу", exact: true }).click();
+  await expect(d.getByText(message, { exact: true })).toBeVisible();
+  // still shown while the user keeps working in the same session
+  await d.getByRole("button", { name: "Назад", exact: true }).click();
+  await expect(d.getByText(message, { exact: true })).toBeVisible();
+  // closing with × clears it: not on the page, not in the next session
+  await d.getByRole("button", { name: "Закрити", exact: true }).click();
+  await expect(d).toHaveCount(0);
+  await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Створити процес", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText(message, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("dialog").locator(".process-notice")).toHaveCount(0);
+  // Escape closes as well; the error produced there is cleared too
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await createWizard(page, "Validation 2");
+  await page.getByRole("dialog").getByRole("button", { name: "Створити шаблон процесу", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText(message, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+  // a successful publish closes the wizard without any error
+  reject = false;
+  await createWizard(page, "Valid");
+  await page.getByRole("dialog").getByRole("button", { name: "Створити шаблон процесу", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+  expect(calls.filter((c) => c.args.p_action === "process_publish")).toHaveLength(1);
 });

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import { useId, useState } from "react";
 import { processSteps, dependencyEdges, canConnect } from "./model";
 import { P } from "./labels";
@@ -90,7 +91,7 @@ export default function Dependencies({ doc, onChange, disabled }) {
               <TasksButton
                 type="button"
                 disabled={disabled}
-                aria-label={`Вхід: ${t.title}`}
+                aria-label={tr("Вхід: {name}", { name: t.title })}
                 onPointerUp={() => {
                   if (drag) connect(drag, t.key);
                 }}
@@ -101,7 +102,7 @@ export default function Dependencies({ doc, onChange, disabled }) {
               <TasksButton
                 type="button"
                 disabled={disabled}
-                aria-label={`Вихід: ${t.title}`}
+                aria-label={tr("Вихід: {name}", { name: t.title })}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   if (e.currentTarget.hasPointerCapture(e.pointerId))

@@ -31,7 +31,8 @@ const kinds = {
 };
 export function notificationText(n) {
   const actor = n.actor?.name || tr("Система"),
-    action = tr(kinds[n.kind] || "оновив(ла) завдання"),
+    // РБ-021 replies: a reply is a COMMENT_ADDED event whose metadata carries `reply_to`
+    action = tr(n.kind === "COMMENT_ADDED" && n.metadata?.reply_to ? "відповів(ла) на коментар" : kinds[n.kind] || "оновив(ла) завдання"),
     title = n.task?.title || tr("Завдання недоступне");
   const detail =
     n.kind === "COMMENT_ADDED" && n.metadata?.text

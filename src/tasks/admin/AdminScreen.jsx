@@ -4,14 +4,94 @@ import { withCurrentStructure } from "./currentStructure";
 import EmployeePhoto from "../employees/EmployeePhoto";
 import AccessScreen from "../access/AccessScreen";
 import EmailInvite from "../../auth/EmailInvite";
-import { useEffect, useState } from "react";
+import { loadEmployeeAccess, legacyInvitationsPossible } from "../../auth/accessSource";
+import { supabase } from "../../supabase";
+import { EmployeeAccessCell, EmployeeAccessStatus } from "./EmployeeAccess";
+import { useContext, useEffect, useState } from "react";
+import { TaskFeedback } from "../feedback";
 import { read, errorText } from "../client";
 import TasksDialog from "../components/ui/TasksDialog";
 import { adminTabs, systemRoles, productionRoles, roleName } from "./labels";
 import TaskSettingsScreen from "../screens/TaskSettingsScreen";
 import OrganizationScreen from "../organization/OrganizationScreen";
 import TasksButton from "../components/ui/TasksButton";
+import TasksStateMessage from "../components/ui/TasksStateMessage";
+import { canAssignRole } from "../../auth/session";
+import EmployeeCreateForm from "../../auth/EmployeeCreateForm";
+import { emailErrorMessages } from "../../auth/employeeCreate";
+// РБ-028 (owner decision «Managers in canonical form»): a manager has employees.manage but not tasks.admin. The admin
+// panel then offers only the canonical creation form — production roles, own location, no organisation structure.
+function ManagerEmployeeCreation({ context, run, busy, employee }) {
+  const feedback = useContext(TaskFeedback);
+  const [open, setOpen] = useState(false),
+    [locations, setLocations] = useState([]),
+    [saved, setSaved] = useState(""),
+    actor = { ...employee, id: context.employee_id };
+  useEffect(() => {
+    let live = true;
+    supabase
+      .from("Locations")
+      .select("id,name")
+      .eq("active", true)
+      .then(({ data }) => live && setLocations(data || []));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const own = locations.filter((l) => String(l.id) === String(actor.location_id));
+  return (
+    <section className="task-admin">
+      <h2>{tr("Адмін панель")}</h2>
+      <div className="admin-toolbar">
+        <h3>{tr("Працівники")}</h3>
+        <TasksButton
+          type="button"
+          variant="primary"
+          className="primary"
+          onClick={() => {
+            setSaved("");
+            setOpen(true);
+          }}
+        >
+          {tr("Додати працівника")}
+        </TasksButton>
+      </div>
+      <p className="tk-muted">
+        {tr("Менеджер додає працівників виробництва лише у своїй локації. Редагування, PIN і деактивація — у розділі «Працівники» модуля виробництва.")}
+      </p>
+      <p role="status">{saved}</p>
+      {open && (
+        <TasksDialog title={tr("Додати працівника")} busy={busy} hideClose onClose={() => setOpen(false)}>
+          <EmployeeCreateForm
+            className="tk-form employee-create-tk"
+            onCancel={() => setOpen(false)}
+            actor={actor}
+            error={feedback.error}
+            locations={own.length ? own : [{ id: actor.location_id, name: `#${actor.location_id}` }]}
+            defaultRole="crafter"
+            busy={busy}
+            Button={TasksButton}
+            onSubmit={async (payload) => {
+              const result = await run("admin_employee_save", payload);
+              if (!result) return;
+              setOpen(false);
+              setSaved(tr("Працівника «{name}» додано.", { name: payload.name }));
+            }}
+          />
+        </TasksDialog>
+      )}
+    </section>
+  );
+}
+// Full panel for tasks.admin; manager mode for employees.manage alone (no admin directory / access requests at all).
 export default function AdminScreen(props) {
+  if (props.context.capabilities.includes("tasks.admin")) return <FullAdminScreen {...props} />;
+  return props.context.capabilities.includes("employees.manage") ? (
+    <ManagerEmployeeCreation {...props} />
+  ) : null;
+}
+function FullAdminScreen(props) {
+  const feedback = useContext(TaskFeedback);
   const { context, run, busy, revision } = props,
     [structureEmployee, setStructureEmployee] = useState(null),
     [editDirty, setEditDirty] = useState(false),
@@ -20,8 +100,31 @@ export default function AdminScreen(props) {
     [data, setData] = useState(null),
     [error, setError] = useState(""),
     [edit, setEdit] = useState(null),
+    // РБ-028: new employees only through the shared canonical form (EmployeeCreateForm); `edit` edits existing ones
+    [creating, setCreating] = useState(false),
     [category, setCategory] = useState(null),
-    [filters, setFilters] = useState({ department: "", role: "", active: "" });
+    [filters, setFilters] = useState({ department: "", role: "", active: "" }),
+    // РБ-028: one access lookup per load — Plan 2 rows, legacy invitation rows, or none (src/auth/accessSource.js)
+    [accessInfo, setAccessInfo] = useState(null),
+    [accessRevision, setAccessRevision] = useState(0);
+  // the legacy lookup is only possible for owner / administrator viewers on a server that can have it (D-68); depend
+  // on that boolean, not on the role itself, so the lookup runs once per load (on TEST it is always false)
+  const legacyLookup =
+    ["owner", "administrator"].includes(
+      data?.employees.find((e) => e.id === context.employee_id)?.role,
+    ) && legacyInvitationsPossible(import.meta.env.VITE_SUPABASE_URL);
+  useEffect(() => {
+    let live = true;
+    loadEmployeeAccess(supabase, { legacy: legacyLookup })
+      .then((info) => live && setAccessInfo(info))
+      // a transient failure keeps the legacy invitation form available (the backend stays the gate)
+      .catch(() => live && setAccessInfo({ source: "failed" }));
+    return () => {
+      live = false;
+    };
+  }, [revision, accessRevision, legacyLookup]);
+  // Plan 2 access rows (null while loading or when the server has no 202611190006)
+  const access = accessInfo?.source === "plan2" ? accessInfo.rows : null;
   useEffect(() => {
     let live = true;
     Promise.all([read("tasks_admin_directory"), read("organization_structure")])
@@ -41,20 +144,20 @@ export default function AdminScreen(props) {
       live = false;
     };
   }, [revision, tab, context.today]);
-  if (!context.capabilities.includes("tasks.admin")) return null;
   const canEditPhotos =
     context.capabilities.includes("employees.manage") &&
     ["owner", "administrator"].includes(
       data?.employees.find((e) => e.id === context.employee_id)?.role,
     );
   const employee = (id) =>
-      data?.employees.find((e) => e.id === id)?.name || "Не призначено",
+      data?.employees.find((e) => e.id === id)?.name || tr("Не призначено"),
     manager = (id) =>
-      data?.employees.find((e) => e.id === id)?.current_manager_id;
+      data?.employees.find((e) => e.id === id)?.current_manager_id,
+    actor = data?.employees.find((e) => e.id === context.employee_id);
   return (
     <section className="task-admin">
-      <h2>Адмін панель</h2>
-      <nav aria-label="Адміністрування">
+      <h2>{tr("Адмін панель")}</h2>
+      <nav aria-label={tr("Адміністрування")}>
         {Object.entries(adminTabs).map(([key, label]) => (
           <TasksButton
             type="submit"
@@ -68,40 +171,42 @@ export default function AdminScreen(props) {
       </nav>
       <p role="alert">{error}</p>
       {!data ? (
-        <p role="status">Завантаження…</p>
+        <TasksStateMessage kind="loading" />
       ) : (
         <>
           {tab === "employees" && (
             <>
               <div className="admin-toolbar">
-                <h3>Працівники</h3>
+                <h3>{tr("Працівники")}</h3>
                 <TasksButton
                   type="submit"
                   variant="primary"
                   className="primary"
-                  onClick={() =>
-                    setEdit({
-                      name: "",
-                      role: "specialist",
-                      active: true,
-                      production_role: null,
-                    })
-                  }
+                  onClick={() => {
+                    setEdit(null);
+                    setCreating(true);
+                  }}
                 >
-                  Додати працівника
+                  {tr("Додати працівника")}
                 </TasksButton>
               </div>
+              {accessInfo?.source === "none" &&
+                accessInfo.reason === "NOT_INSTALLED" && (
+                  <p className="tk-muted admin-access-unavailable" role="status">
+                    {tr("Запрошення та керування входом працівників ще не встановлені на цьому сервері.")}
+                  </p>
+                )}
               <div className="admin-filters">
                 <label>
-                  Відділ
+                  {tr("Відділ")}
                   <select
-                    aria-label="Відділ"
+                    aria-label={tr("Відділ")}
                     value={filters.department}
                     onChange={(e) =>
                       setFilters({ ...filters, department: e.target.value })
                     }
                   >
-                    <option value="">Усі відділи</option>
+                    <option value="">{tr("Усі відділи")}</option>
                     {data.departments.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.name}
@@ -110,15 +215,15 @@ export default function AdminScreen(props) {
                   </select>
                 </label>
                 <label>
-                  Роль у системі
+                  {tr("Роль у системі")}
                   <select
-                    aria-label="Роль у системі"
+                    aria-label={tr("Роль у системі")}
                     value={filters.role}
                     onChange={(e) =>
                       setFilters({ ...filters, role: e.target.value })
                     }
                   >
-                    <option value="">Усі ролі</option>
+                    <option value="">{tr("Усі ролі")}</option>
                     {Object.entries({ ...systemRoles, ...productionRoles }).map(
                       ([k, v]) => (
                         <option key={k} value={k}>
@@ -129,36 +234,39 @@ export default function AdminScreen(props) {
                   </select>
                 </label>
                 <label>
-                  Статус
+                  {tr("Статус")}
                   <select
-                    aria-label="Статус"
+                    aria-label={tr("Статус")}
                     value={filters.active}
                     onChange={(e) =>
                       setFilters({ ...filters, active: e.target.value })
                     }
                   >
-                    <option value="">Усі</option>
-                    <option value="true">Активні</option>
-                    <option value="false">Неактивні</option>
+                    <option value="">{tr("Усі")}</option>
+                    <option value="true">{tr("Активні")}</option>
+                    <option value="false">{tr("Неактивні")}</option>
                   </select>
                 </label>
               </div>
-              <div className="admin-table-wrap">
-                <table>
+              <div className="admin-table-wrap admin-employees-wrap" role="region" aria-label={tr("Працівники")} tabIndex={0}>
+                <table className="admin-employees">
                   <thead>
                     <tr>
                       {[
-                        "Ім’я",
-                        "Статус",
-                        "Відділ",
-                        "Виробнича роль",
-                        "Роль у системі",
-                        "Керівник",
-                        "Локація",
-                        "Дії",
+                        tr("Ім’я"),
+                        tr("Статус"),
+                        tr("Відділ"),
+                        tr("Виробнича роль"),
+                        tr("Роль у системі"),
+                        tr("Керівник"),
+                        tr("Локація"),
+                        ...(access ? [tr("Доступ")] : []),
                       ].map((x) => (
                         <th key={x}>{x}</th>
                       ))}
+                      <th className="admin-employees-actions">
+                        <span className="sr-only">{tr("Дії")}</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -173,49 +281,80 @@ export default function AdminScreen(props) {
                       )
                       .map((e) => (
                         <tr key={e.id}>
-                          <td>{e.name}</td>
+                          <td className="admin-employee-name">{e.name}</td>
                           <td>
-                            {e.archived
-                              ? "Архівний"
-                              : e.active
-                                ? "Активний"
-                                : "Неактивний"}
+                            <span className={`tk-badge ${e.archived || !e.active ? "tk-badge-gray" : "tk-badge-green"}`}>
+                              {e.archived
+                                ? tr("Архівний")
+                                : e.active
+                                  ? tr("Активний")
+                                  : tr("Неактивний")}
+                            </span>
                           </td>
                           <td>
                             {data.departments.find(
                               (d) => d.id === e.department_id,
-                            )?.name || "Не призначено"}
+                            )?.name || tr("Не призначено")}
                           </td>
                           <td>
                             {productionRoles[e.production_role] ||
-                              "Не призначено"}
+                              tr("Не призначено")}
                           </td>
                           <td>{roleName(e.role)}</td>
                           <td>{employee(manager(e.id))}</td>
                           <td>
                             {data.locations.find((l) => l.id === e.location_id)
-                              ?.name || "Не призначено"}
+                              ?.name || tr("Не призначено")}
                           </td>
-                          <td>
+                          {access && (
+                            <td>
+                              <EmployeeAccessStatus access={access.get(e.id)} />
+                            </td>
+                          )}
+                          <td className="admin-employees-actions">
+                            <div className="admin-row-actions">
                             <TasksButton
                               type="submit"
+                              size="sm"
+                              icon="edit"
                               disabled={
-                                e.id === context.employee_id || e.archived
+                                e.id === context.employee_id ||
+                                e.archived ||
+                                !canAssignRole(actor, e.role)
                               }
                               onClick={() => {
                                 setEditDirty(false);
                                 setEdit({ ...e, manager_id: manager(e.id) });
                               }}
                             >
-                              Редагувати
+                              {tr("Редагувати")}
                             </TasksButton>
-                            {["owner", "administrator"].includes(
-                              data.employees.find(
-                                (person) => person.id === context.employee_id,
-                              )?.role,
-                            ) && (
-                              <EmailInvite employee={e} revision={revision} />
+                            {access ? (
+                              e.id !== context.employee_id &&
+                              canAssignRole(actor, e.role) && (
+                                <EmployeeAccessCell
+                                  employee={e}
+                                  access={access.get(e.id)}
+                                  showStatus={false}
+                                  people={data.employees.filter((p) => p.active && !p.archived)}
+                                  run={run}
+                                  busy={busy}
+                                  onChanged={() => setAccessRevision((n) => n + 1)}
+                                />
+                              )
+                            ) : (
+                              accessInfo?.source !== "none" &&
+                              ["owner", "administrator"].includes(actor?.role) &&
+                              canAssignRole(actor, e.role) && (
+                                <EmailInvite
+                                  employee={e}
+                                  access={accessInfo?.rows?.get(e.id)}
+                                  lookup={!accessInfo ? "loading" : accessInfo.source === "failed" ? "failed" : "loaded"}
+                                  onChanged={() => setAccessRevision((n) => n + 1)}
+                                />
+                              )
                             )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -232,7 +371,7 @@ export default function AdminScreen(props) {
                 onInitialEmployeeOpened={() => setStructureEmployee(null)}
               />
               <details>
-                <summary>Налаштування роботи та доступів</summary>
+                <summary>{tr("Налаштування роботи та доступів")}</summary>
                 <TaskSettingsScreen {...props} />
               </details>
             </>
@@ -243,14 +382,14 @@ export default function AdminScreen(props) {
           {tab === "dictionaries" && (
             <>
               <div className="admin-toolbar">
-                <h3>Категорії завдань</h3>
+                <h3>{tr("Категорії завдань")}</h3>
                 <TasksButton
                   type="submit"
                   onClick={() =>
                     setCategory({ name: "", sort_order: 0, active: true })
                   }
                 >
-                  Додати категорію
+                  {tr("Додати категорію")}
                 </TasksButton>
               </div>
               {data.categories.map((c) => (
@@ -267,12 +406,12 @@ export default function AdminScreen(props) {
                     )}
                     <strong>{c.name}</strong>
                     <small>
-                      {c.active ? "Активна" : "Неактивна"} · Порядок:{" "}
+                      {c.active ? tr("Активна") : tr("Неактивна")} · {tr("Порядок")}:{" "}
                       {c.sort_order}
                     </small>
                   </div>
                   <TasksButton type="submit" onClick={() => setCategory(c)}>
-                    Редагувати
+                    {tr("Редагувати")}
                   </TasksButton>
                   <TasksButton
                     type="submit"
@@ -287,16 +426,53 @@ export default function AdminScreen(props) {
                       })
                     }
                   >
-                    {c.active ? "Деактивувати" : "Відновити"}
+                    {c.active ? tr("Деактивувати") : tr("Відновити")}
                   </TasksButton>
                 </article>
               ))}
-              <p>Неактивні категорії залишаються в історичних завданнях.</p>
+              <p>{tr("Неактивні категорії залишаються в історичних завданнях.")}</p>
             </>
           )}
-          {edit && (
+          {creating && (
             <TasksDialog
-              title={edit.id ? "Редагувати працівника" : "Додати працівника"}
+              title={tr("Додати працівника")}
+              busy={busy}
+              hideClose
+              onClose={() => setCreating(false)}
+            >
+              <EmployeeCreateForm
+                className="tk-form employee-create-tk"
+                onCancel={() => setCreating(false)}
+                actor={actor}
+                error={feedback.error}
+                locations={data.locations}
+                structure={{
+                  departments: data.departments,
+                  employees: data.employees,
+                }}
+                defaultRole="specialist"
+                busy={busy}
+                canAddPhoto={canEditPhotos}
+                Button={TasksButton}
+                onSubmit={async (payload, { withPhoto }) => {
+                  const result = await run("admin_employee_save", payload);
+                  if (!result) return;
+                  setCreating(false);
+                  // «Зберегти й додати фото»: continue in the edit dialog of the new employee
+                  if (withPhoto && result.id)
+                    setEdit({
+                      ...payload,
+                      id: result.id,
+                      stored_department_id: payload.department_id ?? null,
+                      stored_manager_id: payload.manager_id ?? null,
+                    });
+                }}
+              />
+            </TasksDialog>
+          )}
+          {edit?.id && (
+            <TasksDialog
+              title={tr("Редагувати працівника")}
               busy={busy || photoBusy}
               onClose={() => setEdit(null)}
             >
@@ -304,30 +480,25 @@ export default function AdminScreen(props) {
                 onChange={() => setEditDirty(true)}
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const withPhoto = e.nativeEvent.submitter?.value === "photo";
                   const result = await run("admin_employee_save", {
-                    id: edit.id || null,
+                    id: edit.id,
                     name: edit.name,
+                    // РБ-028: one form — e-mail is required for new employees and unique after trim + lower-case
+                    ...(access ? { email: (edit.email ?? access.get(edit.id)?.email ?? "").trim() || null } : {}),
                     position: edit.position || null,
                     role: edit.role,
                     active: edit.active,
                     location_id: edit.location_id || null,
-                    department_id: edit.id
-                      ? (edit.stored_department_id ?? null)
-                      : edit.department_id || null,
+                    // D-56 / audit 2026-11-21: the edit dialog cannot change structure (fields read-only), so it sends
+                    // today's effective department and manager; the legacy columns would undo a versioned move
+                    department_id: edit.department_id ?? null,
                     production_role: edit.production_role || null,
-                    manager_id: edit.id
-                      ? (edit.stored_manager_id ?? null)
-                      : edit.manager_id || null,
+                    manager_id: edit.manager_id ?? null,
                   });
-                  if (result) {
-                    if (withPhoto && result.id)
-                      setEdit({ ...edit, id: result.id });
-                    else setEdit(null);
-                  }
+                  if (result) setEdit(null);
                 }}
               >
-                {edit.id && canEditPhotos && (
+                {canEditPhotos && (
                   <EmployeePhoto
                     employee={edit}
                     actorId={context.employee_id}
@@ -346,18 +517,39 @@ export default function AdminScreen(props) {
                   />
                 )}
                 <label>
-                  Ім’я
+                  {tr("Ім’я")}
                   <input
                     required
                     value={edit.name}
                     onChange={(e) => setEdit({ ...edit, name: e.target.value })}
                   />
                 </label>
+                {access && (
+                  <label>
+                    {tr("Електронна пошта")}
+                    <input
+                      type="email"
+                      // a recorded e-mail cannot be removed (202611210001); older employees may still have none
+                      required={Boolean(access.get(edit.id)?.email)}
+                      autoComplete="off"
+                      maxLength={254}
+                      value={edit.email ?? access.get(edit.id)?.email ?? ""}
+                      disabled={access.get(edit.id)?.status === "active"}
+                      aria-invalid={emailErrorMessages().includes(feedback.error) ? true : undefined}
+                      onChange={(e) => setEdit({ ...edit, email: e.target.value })}
+                    />
+                  </label>
+                )}
+                {access && emailErrorMessages().includes(feedback.error) && (
+                  <small className="tk-field-message employee-field-error" role="alert">
+                    {feedback.error}
+                  </small>
+                )}
                 <label>
-                  Відділ
+                  {tr("Відділ")}
                   <select
-                    aria-label="Відділ"
-                    disabled={!!edit.id}
+                    aria-label={tr("Відділ")}
+                    disabled
                     value={edit.department_id || ""}
                     onChange={(e) =>
                       setEdit({
@@ -367,7 +559,7 @@ export default function AdminScreen(props) {
                       })
                     }
                   >
-                    <option value="">Не призначено</option>
+                    <option value="">{tr("Не призначено")}</option>
                     {data.departments
                       .filter((d) => d.active)
                       .map((d) => (
@@ -377,9 +569,7 @@ export default function AdminScreen(props) {
                       ))}
                   </select>
                 </label>
-                {edit.id && (
-                  <>
-                    <p>{orgText.profileStructureNote}</p>
+                <p>{orgText.profileStructureNote}</p>
                     {data.can_manage_structure && (
                       <TasksButton
                         type="button"
@@ -394,17 +584,13 @@ export default function AdminScreen(props) {
                       </TasksButton>
                     )}
                     {editDirty && <small>{orgText.saveProfileFirst}</small>}
-                  </>
-                )}
                 {data.departments.find(
-                  (d) =>
-                    d.id ===
-                    (edit.id ? edit.stored_department_id : edit.department_id),
+                  (d) => d.id === edit.stored_department_id,
                 )?.code === "production" && (
                   <label>
-                    Виробнича роль
+                    {tr("Виробнича роль")}
                     <select
-                      aria-label="Виробнича роль"
+                      aria-label={tr("Виробнича роль")}
                       value={edit.production_role || ""}
                       onChange={(e) =>
                         setEdit({
@@ -413,7 +599,7 @@ export default function AdminScreen(props) {
                         })
                       }
                     >
-                      <option value="">Не призначено</option>
+                      <option value="">{tr("Не призначено")}</option>
                       {Object.entries(productionRoles)
                         .filter(([k]) => k !== "employee")
                         .map(([k, v]) => (
@@ -435,18 +621,20 @@ export default function AdminScreen(props) {
                   />
                 </label>
                 <label>
-                  Роль у системі
+                  {tr("Роль у системі")}
                   <select
-                    aria-label="Роль у системі"
+                    aria-label={tr("Роль у системі")}
                     value={edit.role}
                     onChange={(e) => setEdit({ ...edit, role: e.target.value })}
                   >
                     {!systemRoles[edit.role] && (
                       <option value={edit.role}>
-                        {roleName(edit.role)} — чинна успадкована роль
+                        {roleName(edit.role)} — {tr("чинна успадкована роль")}
                       </option>
                     )}
-                    {Object.entries(systemRoles).map(([k, v]) => (
+                    {Object.entries(systemRoles)
+                      .filter(([k]) => canAssignRole(actor, k))
+                      .map(([k, v]) => (
                       <option key={k} value={k}>
                         {v}
                       </option>
@@ -454,14 +642,13 @@ export default function AdminScreen(props) {
                   </select>
                 </label>
                 <small>
-                  Це поле визначає дозволи. Зміна застосовується лише після
-                  збереження.
+                  {tr("Це поле визначає дозволи. Зміна застосовується лише після збереження.")}
                 </small>
                 <label>
-                  Керівник
+                  {tr("Керівник")}
                   <select
-                    aria-label="Керівник"
-                    disabled={!!edit.id}
+                    aria-label={tr("Керівник")}
+                    disabled
                     value={edit.manager_id || ""}
                     onChange={(e) =>
                       setEdit({
@@ -470,7 +657,7 @@ export default function AdminScreen(props) {
                       })
                     }
                   >
-                    <option value="">Не призначено</option>
+                    <option value="">{tr("Не призначено")}</option>
                     {data.employees
                       .filter(
                         (e) => e.active && !e.archived && e.id !== edit.id,
@@ -483,9 +670,9 @@ export default function AdminScreen(props) {
                   </select>
                 </label>
                 <label>
-                  Локація / приміщення
+                  {tr("Локація / приміщення")}
                   <select
-                    aria-label="Локація / приміщення"
+                    aria-label={tr("Локація / приміщення")}
                     value={edit.location_id || ""}
                     onChange={(e) =>
                       setEdit({
@@ -494,7 +681,7 @@ export default function AdminScreen(props) {
                       })
                     }
                   >
-                    <option value="">Не призначено</option>
+                    <option value="">{tr("Не призначено")}</option>
                     {data.locations.map((l) => (
                       <option key={l.id} value={l.id}>
                         {l.name}
@@ -510,7 +697,7 @@ export default function AdminScreen(props) {
                       setEdit({ ...edit, active: e.target.checked })
                     }
                   />
-                  Активний працівник
+                  {tr("Активний працівник")}
                 </label>
                 <TasksButton
                   type="submit"
@@ -518,24 +705,14 @@ export default function AdminScreen(props) {
                   className="primary"
                   disabled={busy || photoBusy}
                 >
-                  Зберегти
+                  {tr("Зберегти")}
                 </TasksButton>
-                {!edit.id && canEditPhotos && (
-                  <TasksButton
-                    variant="primary"
-                    type="submit"
-                    value="photo"
-                    disabled={busy || photoBusy}
-                  >
-                    Зберегти й додати фото
-                  </TasksButton>
-                )}
               </form>
             </TasksDialog>
           )}
           {category && (
             <TasksDialog
-              title="Категорія завдань"
+              title={tr("Категорія завдань")}
               onClose={() => setCategory(null)}
               busy={busy}
             >
@@ -552,7 +729,7 @@ export default function AdminScreen(props) {
                 }}
               >
                 <label>
-                  Назва
+                  {tr("Назва")}
                   <input
                     required
                     value={category.name}
@@ -562,9 +739,9 @@ export default function AdminScreen(props) {
                   />
                 </label>
                 <label>
-                  Батьківська категорія
+                  {tr("Батьківська категорія")}
                   <select
-                    aria-label="Батьківська категорія"
+                    aria-label={tr("Батьківська категорія")}
                     value={category.parent_id || ""}
                     onChange={(e) =>
                       setCategory({
@@ -573,7 +750,7 @@ export default function AdminScreen(props) {
                       })
                     }
                   >
-                    <option value="">Без батьківської категорії</option>
+                    <option value="">{tr("Без батьківської категорії")}</option>
                     {data.categories
                       .filter((c) => c.id !== category.id)
                       .map((c) => (
@@ -584,7 +761,7 @@ export default function AdminScreen(props) {
                   </select>
                 </label>
                 <label>
-                  Порядок
+                  {tr("Порядок")}
                   <input
                     type="number"
                     value={category.sort_order}
@@ -597,7 +774,7 @@ export default function AdminScreen(props) {
                   />
                 </label>
                 <TasksButton type="submit" disabled={busy}>
-                  Зберегти
+                  {tr("Зберегти")}
                 </TasksButton>
               </form>
             </TasksDialog>

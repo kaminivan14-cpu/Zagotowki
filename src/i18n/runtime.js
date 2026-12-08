@@ -23,6 +23,12 @@ export const subscribe = (fn) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
 };
+// «45 завдань» / «21 завдання» / «2 zadania»: the number with the noun form of the current locale (Intl plural
+// categories one / few / many / other). `forms` = { uk: { one, few, many, other }, pl: { ... } }.
+export function countLabel(n, forms, lang = locale) {
+  const f = forms[lang] || forms.uk;
+  return `${n} ${f[new Intl.PluralRules(lang).select(n)] ?? f.other}`;
+}
 export function tr(key, values = {}) {
   let text = locale === "pl" ? pl[key] : key;
   if (text == null) {

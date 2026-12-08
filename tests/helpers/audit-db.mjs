@@ -1,7 +1,8 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 export const uid=n=>`30000000-0000-4000-8000-${String(n).padStart(12,'0')}`
-export async function auditDatabase(){
+// `migrations` (optional) filters the migration file names to replay; default: every migration (unchanged behaviour).
+export async function auditDatabase({ migrations = () => true } = {}){
  const db=new PGlite()
  await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
  CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email text UNIQUE,raw_app_meta_data jsonb DEFAULT '{}');
@@ -16,7 +17,10 @@ export async function auditDatabase(){
  CREATE FUNCTION extensions.crypt(text,text) RETURNS text LANGUAGE sql AS $$ SELECT $1 $$;
  CREATE FUNCTION extensions.gen_salt(text,integer DEFAULT 6) RETURNS text LANGUAGE sql AS $$ SELECT 'test-only'::text $$;
  CREATE FUNCTION extensions.digest(text,text) RETURNS bytea LANGUAGE sql AS $$ SELECT convert_to($1,'UTF8') $$;`)
- for(const file of (await readdir('supabase/migrations')).filter(x=>x.endsWith('.sql')).sort()){
+ // ZAG_SKIP_MIGRATIONS (optional, comma-separated prefixes) replays a chain shaped like a real environment, e.g. the
+// TEST project, which lacks 202610070001 and 202610100001/2 (verified 2026-11-20).
+ const skipped=(process.env.ZAG_SKIP_MIGRATIONS||'').split(',').filter(Boolean)
+ for(const file of (await readdir('supabase/migrations')).filter(x=>x.endsWith('.sql')&&migrations(x)&&!skipped.some(s=>x.startsWith(s))).sort()){
   let sql=await readFile(`supabase/migrations/${file}`,'utf8')
   sql=sql.replace('CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;','')
   try{await db.exec(sql)}catch(e){throw Error(`Migration ${file}: ${e.message}`)}

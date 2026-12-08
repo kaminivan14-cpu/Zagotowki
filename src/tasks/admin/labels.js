@@ -74,6 +74,8 @@ export const capabilityName = (code) =>
     "products.manage": "Керування продуктами",
     "recipes.manage": "Керування рецептами",
     "locations.manage": "Керування локаціями",
+    "access.owner.manage": "Керування власниками (лише власник)",
+    "access.admin.manage": "Призначення адміністраторів (лише власник)",
   })[code] || "Додатковий дозвіл іншого модуля";
 export const blankTask = () => ({
   key: crypto.randomUUID(),
@@ -92,15 +94,17 @@ export const blankTask = () => ({
   requires_confirmation: false,
   required_file: false,
 });
+// A new template starts in the current assignment format (schema 3: business positions), so it is never treated as
+// a legacy (system-role) version.
 export const blankProcess = () => ({
   name: "Новий процес",
   description: "",
   instruction: "",
   launch_condition: "",
   start_offset_days: 0,
-  schema_version: 2,
-  responsible_role: "",
-  involved_roles: [],
+  schema_version: 3,
+  responsible_position: "",
+  involved_positions: [],
   goal: "",
   expected_result: "",
   launch_type: "manual",

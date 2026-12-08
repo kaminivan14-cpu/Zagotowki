@@ -6,6 +6,8 @@ import { useWorktime } from "../../worktime/context";
 import { duration, priorities, urgencies, categoryName } from "../labels.uk";
 import { dateLabel, instantLabel } from "../dateTime";
 import TasksButton from "../components/ui/TasksButton";
+import TasksStateMessage from "../components/ui/TasksStateMessage";
+import CommentsSection from "../components/CommentsSection";
 export default function WorkScreen({
   state,
   context,
@@ -83,7 +85,7 @@ export default function WorkScreen({
       setWorking(false);
     }
   }
-  if (!state) return <p role="status">Завантаження роботи…</p>;
+  if (!state) return <TasksStateMessage kind="loading" text={tr("Завантаження роботи…")} />;
   const locations = state.locations || [],
     data = details?.task.id === id ? details : null,
     zone = context.settings.company_timezone;
@@ -94,20 +96,22 @@ export default function WorkScreen({
       )
     : null;
   return (
-    <section className="task-execution" aria-label="Виконання роботи">
+    <section className="task-execution" aria-label={tr("Виконання роботи")}>
       <p className="execution-date">{dateLabel(context.today)}</p>
       <p role="alert">{error}</p>
       {!work?.current ? (
         <div className="execution-welcome">
-          <h2>Готові розпочати роботу?</h2>
+          <h2>{tr("Готові розпочати роботу?")}</h2>
           <p>
-            {state.task_count} завдань у плані ·{" "}
-            {duration(state.planned_minutes)} з{" "}
-            {duration(state.capacity_minutes)}
+            {tr("{n} завдань у плані · {planned} з {capacity}", {
+              n: state.task_count,
+              planned: duration(state.planned_minutes),
+              capacity: duration(state.capacity_minutes),
+            })}
           </p>
           {locations.length > 1 && (
             <label>
-              Локал роботи
+              {tr("Локал роботи")}
               <select
                 value={location || locations[0].id}
                 onChange={(e) => setLocation(e.target.value)}
@@ -122,8 +126,7 @@ export default function WorkScreen({
           )}
           {!locations.length && (
             <p>
-              Не призначено доступний локал роботи. Зверніться до
-              адміністратора.
+              {tr("Не призначено доступний локал роботи. Зверніться до адміністратора.")}
             </p>
           )}
           <TasksButton
@@ -134,7 +137,7 @@ export default function WorkScreen({
             disabled={blocked || !work?.enabled || !locations.length}
             onClick={startWork}
           >
-            Розпочати роботу
+            {tr("Розпочати роботу")}
           </TasksButton>
         </div>
       ) : task ? (
@@ -150,17 +153,17 @@ export default function WorkScreen({
                 run("start_task", { task_id: task.id, version: task.version })
               }
             >
-              Розпочати завдання
+              {tr("Розпочати завдання")}
             </TasksButton>
           )}
           <header>
             <p className="execution-state">
-              {state.current ? "В роботі" : "Наступне завдання"}
+              {state.current ? tr("В роботі") : tr("Наступне завдання")}
             </p>
             <h2>{task.title}</h2>
             {state.current && elapsed !== null && (
               <p role="timer" aria-live="off">
-                Час роботи:{" "}
+                {tr("Час роботи:")}{" "}
                 {String(Math.floor(elapsed / 3600)).padStart(2, "0")}:
                 {String(Math.floor(elapsed / 60) % 60).padStart(2, "0")}:
                 {String(elapsed % 60).padStart(2, "0")}
@@ -169,7 +172,7 @@ export default function WorkScreen({
           </header>
           <dl className="execution-meta">
             <div>
-              <dt>Категорія</dt>
+              <dt>{tr("Категорія")}</dt>
               <dd>
                 {categoryName(
                   task.category_id,
@@ -178,28 +181,28 @@ export default function WorkScreen({
               </dd>
             </div>
             <div>
-              <dt>Пріоритет</dt>
+              <dt>{tr("Пріоритет")}</dt>
               <dd>{priorities[task.priority]}</dd>
             </div>
             <div>
-              <dt>Терміновість</dt>
+              <dt>{tr("Терміновість")}</dt>
               <dd>{urgencies[task.urgency]}</dd>
             </div>
             <div>
-              <dt>Орієнтовний час</dt>
+              <dt>{tr("Орієнтовний час")}</dt>
               <dd>{duration(task.estimated_minutes)}</dd>
             </div>
             {task.deadline_at && (
               <div>
-                <dt>Дедлайн</dt>
+                <dt>{tr("Дедлайн")}</dt>
                 <dd>{instantLabel(task.deadline_at, zone)}</dd>
               </div>
             )}
           </dl>
           <section>
-            <h3>Опис / інструкція</h3>
+            <h3>{tr("Опис / інструкція")}</h3>
             <p className="task-description">
-              {task.description || "Опис не додано"}
+              {task.description || tr("Опис не додано")}
             </p>
           </section>
           {data?.checklist.length > 0 && (
@@ -225,35 +228,15 @@ export default function WorkScreen({
               ))}
             </section>
           )}
-          <details>
-            <summary>Коментарі / інструкції</summary>
-            {data?.events
-              .filter((e) => e.event_type === "COMMENT_ADDED")
-              .map((e) => (
-                <p key={e.id}>{e.metadata.text}</p>
-              ))}
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const f = e.currentTarget;
-                if (
-                  await run("comment", {
-                    task_id: task.id,
-                    version: task.version,
-                    text: new FormData(f).get("text"),
-                  })
-                )
-                  f.reset();
-              }}
-            >
-              <label>
-                Додати коментар
-                <textarea name="text" required maxLength={10000} />
-              </label>
-              <TasksButton type="submit" disabled={blocked}>
-                Зберегти коментар
-              </TasksButton>
-            </form>
+          <details className="execution-comments">
+            <summary>{tr("Коментарі / інструкції")}</summary>
+            {/* РБ-021: the same comments as in the task card — threads, «Відповісти» on any comment for everyone
+                who may read the task, edit / delete exactly as the server allows, «Коментар видалено» in place */}
+            {data ? (
+              <CommentsSection task={data.task} events={data.events} run={run} busy={blocked} zone={zone} />
+            ) : (
+              <TasksStateMessage kind="loading" />
+            )}
           </details>
           {task.source_type === "process" && (
             <TaskResult
@@ -273,7 +256,7 @@ export default function WorkScreen({
                   run("end_of_day", { task_id: task.id, version: task.version })
                 }
               >
-                На кінець дня
+                {tr("На кінець дня")}
               </TasksButton>
             )}
             <TasksButton
@@ -281,7 +264,7 @@ export default function WorkScreen({
               disabled={blocked}
               onClick={() => onDetails(task)}
             >
-              Перенести / деталі
+              {tr("Перенести / деталі")}
             </TasksButton>
           </div>
           {state.current && (
@@ -300,18 +283,17 @@ export default function WorkScreen({
                   })
                 }
               >
-                Закінчити завдання
+                {tr("Закінчити завдання")}
               </TasksButton>
             </footer>
           )}
         </article>
       ) : (
         <div className="execution-empty">
-          <h2>На сьогодні доступних завдань немає</h2>
-          <p>Виконано сьогодні: {state.completed_today ?? 0}</p>
+          <h2>{tr("На сьогодні доступних завдань немає")}</h2>
+          <p>{tr("Виконано сьогодні: {n}", { n: state.completed_today ?? 0 })}</p>
           <p>
-            Черга враховує графік, час і залежності. Нові доступні завдання
-            з’являться автоматично.
+            {tr("Черга враховує графік, час і залежності. Нові доступні завдання з’являться автоматично.")}
           </p>
           <TasksButton
             type="submit"
@@ -321,7 +303,7 @@ export default function WorkScreen({
             disabled={blocked}
             onClick={finishWork}
           >
-            Завершити роботу
+            {tr("Завершити роботу")}
           </TasksButton>
         </div>
       )}

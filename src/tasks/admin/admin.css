@@ -51,6 +51,9 @@
 }
 .admin-table-wrap {
   overflow: auto;
+  /* Containing block for absolutely positioned content (sr-only labels, sticky cells), so nothing escapes the scroll
+     area and widens the page. */
+  position: relative;
 }
 .task-admin table {
   width: 100%;

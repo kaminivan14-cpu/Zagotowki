@@ -160,3 +160,34 @@
     flex: 1 1 140px;
   }
 }
+
+/* Invitation link: set the first password (InviteAcceptScreen) — login-screen layout, scoped details only. */
+.invite-screen main {
+  padding-top: 24px;
+}
+.invite-screen header h2 {
+  margin: 6px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #d1d5db;
+}
+.invite-screen .auth-form p {
+  margin: 0;
+}
+.invite-screen .invite-account {
+  font-weight: 600;
+}
+.invite-screen .invite-hint {
+  color: #64748b;
+  font-size: 15px;
+}
+.invite-screen .auth-form [role="alert"] {
+  color: #b42318;
+}
+.invite-screen .zatwierdz {
+  margin-top: 8px;
+}
+.invite-screen .zatwierdz:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}

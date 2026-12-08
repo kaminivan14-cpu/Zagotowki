@@ -33,10 +33,17 @@ export function employeeContext(e) {
     e.active,
   ]);
 }
+// P-6: OWNER > ADMINISTRATOR. Only an owner assigns, revokes or manages owner and administrator accounts; the database
+// enforces the same rule (app_private.account_authority) — this only hides actions it would refuse.
+export const ownerOnlyRoles = ["owner", "administrator"];
+export function canAssignRole(actor, role) {
+  return !ownerOnlyRoles.includes(role) || actor?.role === "owner";
+}
 export function canManageEmployee(actor, target) {
   if (!actor?.active || String(actor.id) === String(target?.id)) return false;
   return (
-    ["owner", "administrator"].includes(actor.role) ||
+    actor.role === "owner" ||
+    (actor.role === "administrator" && canAssignRole(actor, target?.role)) ||
     (actor.role === "manager" &&
       actor.location_id != null &&
       String(actor.location_id) === String(target?.location_id) &&

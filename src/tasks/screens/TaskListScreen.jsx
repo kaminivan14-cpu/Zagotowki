@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { tr } from "../../i18n/runtime";
+import { countLabel, tr } from "../../i18n/runtime";
 import { read, errorText } from "../client";
 import TasksButton from "../components/ui/TasksButton";
 import TasksTabs from "../components/ui/TasksTabs";
@@ -11,15 +11,20 @@ import TasksStateMessage from "../components/ui/TasksStateMessage";
 import TasksConfirmationDialog from "../components/ui/TasksConfirmationDialog";
 import TaskTreeTable from "../components/TaskTreeTable";
 import TaskFilters, { FilterChips } from "../components/TaskFilters";
+import DeleteTaskDialog from "../components/DeleteTaskDialog";
 import {
-  filterKeys,
+  isFiltered,
+  emptyFilterValue,
   legacyListQuery,
   isLegacyListResponse,
+  v1ListQuery,
+  isV1ListResponse,
+  readShowClosed,
+  writeShowClosed,
 } from "../taskFilters";
 import {
   initialExpanded,
   parentIds,
-  childCount,
   normalizeTreeRows,
 } from "../taskTree";
 import "./task-list.css";
@@ -34,8 +39,9 @@ const initial = {
   // Default view «Мої завдання»: working-tree change of 2026-11-14, which supersedes D-33 (see D-46).
   view: "my",
   tab: "active",
-  status: "",
-  priority: "",
+  // РБ-018: multi-select (arrays); the server applies OR inside a filter and AND between filters.
+  statuses: [],
+  priorities: [],
   assignee: "",
   category: "",
   deadline_from: "",
@@ -63,7 +69,14 @@ function writePrefs(employeeId, prefs) {
     /* storage unavailable: preferences are simply not kept */
   }
 }
-const tabIds = ["active", "completed", "overdue", "all"];
+// Noun forms for the task count in the list footer («1 завдання», «2 завдання», «5 завдань»).
+const TASK_COUNT_FORMS = {
+  uk: { one: "завдання", few: "завдання", many: "завдань", other: "завдання" },
+  pl: { one: "zadanie", few: "zadania", many: "zadań", other: "zadania" },
+};
+// РБ-017 / П-1: the separate «Завершені» view is removed; closed tasks are shown with «Показати закриті» instead.
+// Saved values of the removed tabs fall back to «Активні».
+const tabIds = ["active", "overdue"];
 const views = [
   ["my", "Мої завдання", "Завдання, де ви виконавець."],
   ["team", "Завдання команди", "Завдання ваших безпосередніх підлеглих."],
@@ -115,15 +128,25 @@ export default function TaskListScreen({
     [expanded, setExpanded] = useState(() => new Set()),
     [selected, setSelected] = useState([]),
     [deleting, setDeleting] = useState(null),
-    [deleteError, setDeleteError] = useState(""),
     [bulkDeleting, setBulkDeleting] = useState(false),
     [bulkError, setBulkError] = useState(""),
     [bulkRunning, setBulkRunning] = useState(false),
     [bulkResult, setBulkResult] = useState(null),
     // Legacy tasks_list (no migration 202611110001): the ref steers requests, the state renders the notice.
     legacyRef = useRef(false),
-    [legacyList, setLegacyList] = useState(false);
-  const filtered = Boolean(query.search) || filterKeys.some((k) => query[k]);
+    [legacyList, setLegacyList] = useState(false),
+    // tasks_list without 202611190001: no multi-select / Show closed keys (stage1Missing renders a notice).
+    v1Ref = useRef(false),
+    [v1List, setV1List] = useState(false),
+    [lossy, setLossy] = useState(false),
+    // РБ-017: off after every new login; remembered only within the browser session (sign-out clears it).
+    [showClosed, setShowClosed] = useState(() =>
+      readShowClosed(context.employee_id),
+    );
+  const filtered = isFiltered(query);
+  useEffect(() => {
+    writeShowClosed(context.employee_id, showClosed);
+  }, [context.employee_id, showClosed]);
   useEffect(() => {
     writePrefs(context.employee_id, {
       view: query.view,
@@ -148,15 +171,40 @@ export default function TaskListScreen({
         setLoading(true);
         setError("");
         const send = (q) => read("tasks_list", { p_query: q });
-        return send(legacyRef.current ? legacyListQuery(query) : query)
+        const wire = { ...query, show_closed: showClosed },
+          v1 = v1ListQuery(wire);
+        if (alive) setLossy(v1Ref.current && v1.lossy);
+        return send(
+          legacyRef.current
+            ? legacyListQuery(v1.query)
+            : v1Ref.current
+              ? v1.query
+              : wire,
+        )
           .catch(async (e) => {
-            // A server without migration 202611110001 rejects view / page_size / dir with INVALID_QUERY. Retry
+            // A server without migration 202611190001 rejects show_closed / statuses / priorities with INVALID_QUERY:
+            // retry once with the previous contract; only a response without `show_closed` switches to that mode.
+            if (legacyRef.current || v1Ref.current || e?.message !== "INVALID_QUERY") throw e;
+            const previous = await send(v1.query).catch((e2) => {
+              if (e2?.message !== "INVALID_QUERY") throw e2;
+              return null;
+            });
+            if (previous && isV1ListResponse(previous)) {
+              v1Ref.current = true;
+              if (alive) {
+                setV1List(true);
+                setLossy(v1.lossy);
+              }
+              return previous;
+            }
+            if (previous) throw e;
+            // A server without migration 202611110001 also rejects view / page_size / dir with INVALID_QUERY. Retry
             // once without them; only a legacy response (no per-view counters) switches the list to legacy mode,
             // so an invalid query on the current server still surfaces as an error.
-            if (legacyRef.current || e?.message !== "INVALID_QUERY") throw e;
-            const legacy = await send(legacyListQuery(query));
+            const legacy = await send(legacyListQuery(v1.query));
             if (!isLegacyListResponse(legacy)) throw e;
             legacyRef.current = true;
+            v1Ref.current = true;
             if (alive) setLegacyList(true);
             return legacy;
           })
@@ -199,7 +247,7 @@ export default function TaskListScreen({
       alive = false;
       clearTimeout(timer);
     };
-  }, [query, revision, retry, filtered]);
+  }, [query, revision, retry, filtered, showClosed]);
   const set = (key, value) =>
     setQuery((q) => ({ ...q, [key]: value, page: 1 }));
   const zone = context.settings.company_timezone,
@@ -223,26 +271,21 @@ export default function TaskListScreen({
       context.capabilities.includes("tasks.create.self") ||
       context.capabilities.includes("tasks.assign");
   const parents = parentIds(items);
-  async function confirmDelete() {
-    setDeleteError("");
-    const ok = await run("delete", {
-      task_id: deleting.id,
-      version: deleting.version,
-    });
-    if (ok) setDeleting(null);
-    else
-      setDeleteError(
-        tr(
-          "Не вдалося видалити завдання. Перевірте повідомлення вгорі сторінки.",
-        ),
-      );
-  }
-  // Bulk actions use the same single-task commands; parents with subtasks are never part of a bulk delete.
+  // РБ-020 / У-010: author, Director or Administrator (tasks.delete.any). Mirrors the server rule; the server decides.
+  const canDelete = (t) =>
+    t.created_by_employee_id === context.employee_id ||
+    context.capabilities.includes("tasks.delete.any");
+  // Bulk actions use the same single-task command. A row whose ancestor is also selected is deleted with that
+  // ancestor (cascade), so it is not sent separately; rows without the delete right are skipped.
   const selectedRows = items.filter((t) => selected.includes(t.id)),
-    hasChildren = (t) =>
-      (t.progress?.total || 0) > 0 || childCount(items, t.id) > 0,
-    bulkBlocked = selectedRows.filter(hasChildren),
-    bulkDeletable = selectedRows.filter((t) => !hasChildren(t)),
+    byId = new Map(items.map((t) => [t.id, t])),
+    underSelected = (t) => {
+      for (let p = byId.get(t.tree_parent_id); p; p = byId.get(p.tree_parent_id))
+        if (selected.includes(p.id)) return true;
+      return false;
+    },
+    bulkBlocked = selectedRows.filter((t) => !canDelete(t)),
+    bulkDeletable = selectedRows.filter((t) => canDelete(t) && !underSelected(t)),
     // A legacy server ignores `dir` and applies the per-field default direction.
     descending =
       (!legacyList && query.dir === "desc") ||
@@ -331,6 +374,17 @@ export default function TaskListScreen({
           <p className="tk-page-description">{tr(currentView[2])}</p>
         </div>
         <div className="tk-page-actions">
+          <label className="tk-check task-show-closed">
+            <input
+              type="checkbox"
+              checked={showClosed}
+              onChange={(e) => {
+                setShowClosed(e.target.checked);
+                setQuery((q) => ({ ...q, page: 1 }));
+              }}
+            />
+            {tr("Показати закриті")}
+          </label>
           <TasksButton
             icon="filter"
             aria-expanded={filters}
@@ -398,20 +452,14 @@ export default function TaskListScreen({
             items={[
               {
                 id: "active",
-                label: tr("Активні"),
-                count: counts.active ?? "—",
-              },
-              {
-                id: "completed",
-                label: tr("Завершені"),
-                count: counts.completed ?? "—",
+                label: showClosed ? tr("Активні та закриті") : tr("Активні"),
+                count: (showClosed ? counts.all : counts.active) ?? "—",
               },
               {
                 id: "overdue",
                 label: tr("Прострочені"),
                 count: counts.overdue ?? "—",
               },
-              { id: "all", label: tr("Всі"), count: counts.all ?? "—" },
             ]}
           />
           <div className="tk-list-controls tk-form">
@@ -496,7 +544,7 @@ export default function TaskListScreen({
           query={query}
           assignees={data?.assignees || []}
           categories={categories}
-          onClear={(key) => set(key, "")}
+          onClear={(key) => set(key, emptyFilterValue(key))}
           onClearAll={() =>
             setQuery((q) => ({
               ...initial,
@@ -507,6 +555,13 @@ export default function TaskListScreen({
             }))
           }
         />
+        {v1List && !legacyList && lossy && (
+          <p className="tk-list-legacy" role="status">
+            {tr(
+              "Сервер ще не підтримує вибір кількох значень у фільтрі: застосовано лише фільтри з одним значенням.",
+            )}
+          </p>
+        )}
         {legacyList && (
           <p className="tk-list-legacy" role="status">
             {tr(
@@ -562,7 +617,7 @@ export default function TaskListScreen({
               )}
               {bulkResult.skipped.length > 0 && (
                 <p>
-                  {tr("Пропущено (мають підзавдання): {names}", {
+                  {tr("Пропущено (немає права на видалення): {names}", {
                     names: bulkResult.skipped.join(", "),
                   })}
                 </p>
@@ -625,60 +680,48 @@ export default function TaskListScreen({
               onExpandedChange={setExpanded}
               zone={zone}
               onOpen={onDetails}
-              onDelete={(t) => {
-                setDeleteError("");
-                setDeleting(t);
-              }}
+              onDelete={(t) => setDeleting(t)}
               run={run}
               busy={busy}
               selected={selected}
               onSelectedChange={setSelected}
               compact={compact}
               canCreate={canCreate}
+              canDelete={canDelete}
             />
             <TasksPagination
               page={query.page}
               pages={pages}
               onChange={(n) => setQuery((q) => ({ ...q, page: n }))}
               label={tr("Сторінки завдань")}
-              summary={tr("Показано {from}–{to} з {total} завдань", {
-                from: Math.min(
-                  (query.page - 1) * (data.page_size || 10) + 1,
-                  data.total,
-                ),
-                to: Math.min(query.page * (data.page_size || 10), data.total),
-                total: data.total,
-              })}
+              // Pages are made of top-level rows (a parent never splits from its subtasks), so the row range and the
+              // number of matching tasks differ (owner decision 2026-11-24): «Показано рядки 1–10 з 44 · 45 завдань».
+              // The task count is the server's `matching` — the same number as the active tab; an older server
+              // without it gets the row part only.
+              summary={
+                tr("Показано рядки {from}–{to} з {total}", {
+                  from: Math.min(
+                    (query.page - 1) * (data.page_size || 10) + 1,
+                    data.total,
+                  ),
+                  to: Math.min(query.page * (data.page_size || 10), data.total),
+                  total: data.total,
+                }) +
+                (Number.isFinite(data.matching)
+                  ? ` · ${countLabel(data.matching, TASK_COUNT_FORMS)}`
+                  : "")
+              }
             />
           </div>
         )}
       </div>
-      {deleting && hasChildren(deleting) && (
-        <TasksConfirmationDialog
-          title={tr("Завдання не можна видалити")}
-          text={tr(
-            "У «{name}» є підзавдання. Спочатку перенесіть їх до іншого батьківського завдання або видаліть — ієрархія не видаляється цілком.",
-            { name: deleting.title },
-          )}
-          confirmLabel={tr("Зрозуміло")}
-          informational
-          onConfirm={() => setDeleting(null)}
-          onCancel={() => setDeleting(null)}
-        />
-      )}
-      {deleting && !hasChildren(deleting) && (
-        <TasksConfirmationDialog
-          danger
-          title={tr("Видалити завдання?")}
-          text={tr(
-            "«{name}» буде видалено зі списків. Історію активності буде збережено.",
-            { name: deleting.title },
-          )}
-          confirmLabel={tr("Видалити")}
+      {deleting && (
+        <DeleteTaskDialog
+          task={deleting}
+          run={run}
           busy={busy}
-          error={deleteError}
-          onConfirm={confirmDelete}
           onCancel={() => setDeleting(null)}
+          onDone={() => setDeleting(null)}
         />
       )}
       {bulkDeleting && (
@@ -688,7 +731,7 @@ export default function TaskListScreen({
           text={
             bulkDeletable.length
               ? tr(
-                  "Буде видалено завдань: {n}. Історію активності буде збережено.",
+                  "Буде видалено завдань: {n} разом з усіма їхніми підзавданнями. Їх можна відновити з кошика протягом 30 днів.",
                   { n: bulkDeletable.length },
                 )
               : tr("Серед вибраних немає завдань, які можна видалити.")
@@ -696,7 +739,7 @@ export default function TaskListScreen({
           details={
             bulkBlocked.length > 0 ? (
               <div className="tk-bulk-blocked">
-                <p>{tr("Не будуть видалені, бо мають підзавдання:")}</p>
+                <p>{tr("Не будуть видалені (немає права на видалення):")}</p>
                 <ul>
                   {bulkBlocked.map((t) => (
                     <li key={t.id}>

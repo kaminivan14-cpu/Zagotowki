@@ -302,3 +302,18 @@ test('rejected manager PIN never establishes a browser session',async({page})=>{
  await expect(page.getByText('Nieprawidłowy PIN lub konto niedostępne.',{exact:true})).toBeVisible()
  expect(calls.some(c=>c.path.startsWith('/rest/'))).toBe(false)
 })
+
+// РБ-017: «Pokaż zamknięte» (sessionStorage tasks-show-closed:<employee>) belongs to one login. AuthGate clears it on a
+// sign-out from any module — here the production module — and keeps it on a reload of the same session.
+test('РБ-017: show-closed state survives a reload and ends with a sign-out outside the Work module', async ({ page }) => {
+  await setup(page, { loggedIn: true })
+  await page.goto('/')
+  await expect(page.locator('.module-identity')).toContainText('Kucharz testowy')
+  await page.evaluate(() => sessionStorage.setItem('tasks-show-closed:1', '1'))
+  await page.reload()
+  await expect(page.locator('.module-identity')).toContainText('Kucharz testowy')
+  expect(await page.evaluate(() => sessionStorage.getItem('tasks-show-closed:1'))).toBe('1')
+  await page.getByText('Konto ▾',{exact:true}).click();await page.getByRole('button', { name: 'Wyloguj', exact: true }).click()
+  await expect(page.getByLabel('E-mail', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('tasks-show-closed:1'))).toBeNull()
+})

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import { useState } from "react";
 import TasksDialog from "./ui/TasksDialog";
 import { duration } from "../labels.uk";
@@ -6,7 +7,7 @@ export default function CriticalTaskDialog({ task, run, busy }) {
   const [reason, setReason] = useState(false);
   return (
     <TasksDialog
-      title="Критичне завдання"
+      title={tr("Критичне завдання")}
       onClose={() => setReason(true)}
       busy={busy}
     >
@@ -25,14 +26,14 @@ export default function CriticalTaskDialog({ task, run, busy }) {
               run("critical_start", { task_id: task.id, version: task.version })
             }
           >
-            Почати
+            {tr("Почати")}
           </TasksButton>
           <TasksButton
             type="button"
             disabled={busy}
             onClick={() => setReason(true)}
           >
-            Не можу зараз
+            {tr("Не можу зараз")}
           </TasksButton>
         </div>
         {reason && (
@@ -47,7 +48,7 @@ export default function CriticalTaskDialog({ task, run, busy }) {
             }}
           >
             <label>
-              Вкажіть причину
+              {tr("Вкажіть причину")}
               <input name="reason" required maxLength={2000} autoFocus />
             </label>
             <TasksButton
@@ -56,7 +57,7 @@ export default function CriticalTaskDialog({ task, run, busy }) {
               className="primary"
               disabled={busy}
             >
-              Зберегти причину
+              {tr("Зберегти причину")}
             </TasksButton>
           </form>
         )}

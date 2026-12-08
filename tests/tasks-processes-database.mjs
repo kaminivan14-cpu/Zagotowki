@@ -47,7 +47,8 @@ try {
  const production=all.departments.find(d=>d.code==='production').id,marketing=all.departments.find(d=>d.code==='marketing').id
  await denied(rpc(6,'tasks_admin_directory'),/TASKS_DENIED/)
  for(const table of ['Process_templates','Process_versions','Process_instances','Task_results','Task_files','Task_admin_events'])await denied(sql(`SET ROLE authenticated;SELECT * FROM public."${table}"`),/permission denied/)
- let created=await asAdmin('admin_employee_save',{name:'New specialist',role:'specialist',active:true,department_id:production,production_role:'su-chef',location_id:1,manager_id:4})
+ // РБ-028 (202611210001): a new employee needs an e-mail
+ let created=await asAdmin('admin_employee_save',{name:'New specialist',role:'specialist',active:true,email:'new.specialist@example.invalid',department_id:production,production_role:'su-chef',location_id:1,manager_id:4})
  let dir=await rpc(1,'tasks_admin_directory'),e=dir.employees.find(e=>e.id===created.id)
  eq(e.role,'specialist');eq(e.production_role,'su-chef');eq(e.capabilities.includes('orders.access'),false)
  await asAdmin('admin_employee_save',{id:e.id,name:e.name,role:e.role,active:false,department_id:marketing,production_role:'su-chef',location_id:1,manager_id:4})
@@ -120,7 +121,10 @@ try {
  await command(6,'file_register',fileArgs);eq((await command(6,'file_register',fileArgs)).id,fileId)
  eq((await rpc(6,'tasks_file',`'${fileId}'`)).name,'Evidence.png')
  await denied(rpc(8,'tasks_file',`'${fileId}'`),/TASKS_DENIED/)
- await command(6,'result_save',{task_id:evidenceTask.id,version:evidenceTask.version,value:{file_id:fileId}})
+ // attaching the file is a recorded task change (202611110001: FILE_ATTACHED, version+1) — submit with the current version
+ const evidenceVersion=Number(await sql(`SELECT version FROM public."Tasks" WHERE id=${evidenceTask.id}`))
+ eq(evidenceVersion,evidenceTask.version+1)
+ await command(6,'result_save',{task_id:evidenceTask.id,version:evidenceVersion,value:{file_id:fileId}})
  const evidenceReady=(await rpc(6,'tasks_details',evidenceTask.id)).task
  await command(6,'mark_completed',{task_id:evidenceReady.id,version:evidenceReady.version,confirmed:true})
  eq((await rpc(6,'tasks_details',evidenceTask.id)).task.status,'completed')

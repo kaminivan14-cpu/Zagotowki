@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import { useEffect, useState, useRef } from "react";
 import { read, errorText } from "../client";
 import { prepareOperation, operationKey } from "../operations";
@@ -297,7 +298,7 @@ export default function OrganizationScreen({
         <h2>{L.title}</h2>
         <p>{L.subtitle}</p>
       </div>
-      <nav aria-label="Структура організації">
+      <nav aria-label={tr("Структура організації")}>
         {["current", "future", "history"].map((t) => (
           <TasksButton
             type="submit"
@@ -525,7 +526,7 @@ export default function OrganizationScreen({
                 ))}
             </div>
             {!groups.some((g) => g.id !== null && !g.members.length) && (
-              <p>Немає порожніх відділів</p>
+              <p>{tr("Немає порожніх відділів")}</p>
             )}
           </section>
           <section className="org-unassigned">
@@ -538,7 +539,7 @@ export default function OrganizationScreen({
                 )}
             </ul>
             {!groups.find((g) => g.id === null)?.members.length && (
-              <p>Усі працівники мають відділ</p>
+              <p>{tr("Усі працівники мають відділ")}</p>
             )}
           </section>
           {version && (

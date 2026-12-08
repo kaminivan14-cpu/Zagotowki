@@ -15,3 +15,11 @@ verify_jwt = false
 [functions.order-ingest]
 # Server-to-server bearer secret verified inside the function, never a browser API.
 verify_jwt = false
+
+[functions.tasks-maintenance]
+# Scheduler-only endpoint; authenticated by the x-maintenance-secret header (TASKS_MAINTENANCE_SECRET), not by a user JWT.
+verify_jwt = false
+
+[functions.employee-access]
+# Public accept actions are protected by the 256-bit single-use token; admin actions verify the session with getUser.
+verify_jwt = false
