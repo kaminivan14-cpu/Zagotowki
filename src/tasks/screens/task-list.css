@@ -708,6 +708,27 @@
   min-height: 38px;
   padding: 0 6px 0 0;
 }
+/* The view selector never wraps (CI on Linux, 2026-12-09: with a wider system font — DejaVu Sans — «Релевантні мені»
+   took two lines at 1100 px, where the title keeps only ~220 px beside the actions). The title of the task list may
+   shrink to its flex basis; the selector then ends with «…» instead of wrapping (the full name stays in the options
+   list and in the button's accessible name). With the macOS / Windows default fonts the name fits as before. */
+.work-shell .tk-page-title:has(.task-list-view-trigger) {
+  min-width: 0;
+}
+.work-shell .tk-page-title > .tk-popover:has(> .task-list-view-trigger),
+.work-shell .tk-page-title .task-list-view-trigger {
+  max-width: 100%;
+  min-width: 0;
+}
+.work-shell .tk-page-title .task-list-view-trigger h2 {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-shell .tk-page-title .task-list-view-trigger > svg {
+  flex: none;
+}
 .work-shell .tk-page-description {
   margin: 0;
   max-width: 640px;
