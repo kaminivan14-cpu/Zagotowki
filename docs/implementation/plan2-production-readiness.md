@@ -1,5 +1,9 @@
 # Plan 2 — production readiness (task2.md РБ-029)
 
+> **Update 2026-12-09: EXECUTED (database + Edge Functions) on `ssheqxdgsmndiutthxvd` with the owner's written authorisation;
+> frontend not deployed; scheduler secret / cron, SMTP and the Storage policy fix still open.** See
+> `docs/implementation/prod-release-plan2-2026-12-09-uk.md` (D-88). The text below is the original runbook.
+
 > **Status: NOT EXECUTED — PRODUCTION NOT AUTHORIZED.** This is a prepared runbook only. No production project
 > (`ssheqxdgsmndiutthxvd`) was contacted, migrated, configured or deployed. Execution requires a separate, explicit
 > written authorization from the owner naming the production project and the execution window, a verified production
