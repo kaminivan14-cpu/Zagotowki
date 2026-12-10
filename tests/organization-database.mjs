@@ -45,7 +45,10 @@ try {
  const linesBefore=await sql('SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM public."Employee_reporting_lines" e')
  await sql(await readFile('supabase/migrations/202610080001_organization_structure.sql','utf8'))
  for(const f of (await readdir('supabase/migrations')).filter(f=>f>'202610080002_access_directory.sql'&&f.endsWith('.sql')).sort())await sql(await readFile(`supabase/migrations/${f}`,'utf8'))
- eq(await sql(`SELECT jsonb_agg(to_jsonb(e)-'avatar_path' ORDER BY id) FROM public."Employees" e`),employeesBefore)
+ // 202611190006 (Plan 2, РБ-028) adds e-mail / deactivation columns: every existing row keeps all its data and the new
+ // columns stay empty (no invented e-mail)
+ eq(await sql(`SELECT jsonb_agg(to_jsonb(e)-'avatar_path'-ARRAY['email','email_normalized','deactivated_at','deactivated_by_employee_id'] ORDER BY id) FROM public."Employees" e`),employeesBefore)
+ eq(await sql(`SELECT count(*) FROM public."Employees" WHERE email IS NOT NULL OR email_normalized IS NOT NULL OR deactivated_at IS NOT NULL OR deactivated_by_employee_id IS NOT NULL`),'0')
  eq(await sql('SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM public."Employee_reporting_lines" e'),linesBefore)
  await denied(sql(`SET ROLE authenticated;SELECT nextval('public.organization_structure_versions_id_seq')`),/permission denied/)
  const org=(action,args,op=randomUUID(),actor=1)=>sql(`${as(actor)} SELECT public.organization_command('${action}',${literal(args)},'${op}')`).then(JSON.parse)
@@ -115,8 +118,10 @@ try {
  const move=(args,op=randomUUID(),actor=1)=>rpc(actor,'organization_move_department',`${literal(args)},'${op}'`)
  const moved=await move(moveArgs,moveOp);eq(await move(moveArgs,moveOp),moved)
  eq(await sql('SELECT department_id IS NULL FROM app_private.org_assignments(app_private.task_today()) WHERE employee_id=6'),'t')
- // Profile edits keep legacy structural inputs unchanged after a versioned move.
- const profile=JSON.parse(await sql(`SELECT jsonb_build_object('id',e.id,'name',e.name,'role',e.role,'active',e.active,'location_id',e.location_id,'department_id',e.department_id,'production_role',e.production_role,'manager_id',(SELECT manager_employee_id FROM public."Employee_reporting_lines" WHERE employee_id=e.id AND effective_from<=app_private.task_today() AND (effective_to IS NULL OR effective_to>app_private.task_today()) ORDER BY effective_from DESC LIMIT 1)) FROM public."Employees" e WHERE id=6`))
+ // Profile edits keep the versioned move. Since D-56 (202611190006) admin_employee_save treats department / manager as
+ // the requested structure, so the profile form sends today's effective values (Work admin edit dialog, audit
+ // 2026-11-21) — sending the stale legacy columns would be a move back.
+ const profile=JSON.parse(await sql(`SELECT jsonb_build_object('id',e.id,'name',e.name,'role',e.role,'active',e.active,'location_id',e.location_id,'department_id',o.department_id,'production_role',e.production_role,'manager_id',o.manager_employee_id) FROM public."Employees" e JOIN app_private.org_assignments(app_private.task_today()) o ON o.employee_id=e.id WHERE e.id=6`))
  await command(1,'admin_employee_save',{...profile,name:'Profile after move'})
  eq(await sql('SELECT department_id IS NULL FROM app_private.org_assignments(app_private.task_today()) WHERE employee_id=6'),'t')
  eq((await rpc(1,'tasks_admin_directory')).employees.find(e=>e.id===6).name,'Profile after move')

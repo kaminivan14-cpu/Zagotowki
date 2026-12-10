@@ -3,14 +3,26 @@ import { useEffect, useRef } from "react";
 import "./module-header.css";
 export function Menu({ label, items, description, disabled }) {
   const root = useRef(null);
+  // Safari does not focus a pressed button: pressing a menu item moves focus to the nearest focusable ancestor
+  // (an order card has tabIndex=-1), so the blur below closed the menu before the click and the action was lost
+  // (owner report 2026-11-30). A press inside the menu keeps it open; only keyboard focus leaving it closes it.
+  const pressedInside = useRef(false);
   useEffect(() => {
     // Dismiss outside pointer interactions, not an ambiguous blur before click.
-    const outside = (event) => {
-      if (root.current && !root.current.contains(event.target))
-        root.current.open = false;
+    const pointer = (event) => {
+      const inside = Boolean(root.current?.contains(event.target));
+      pressedInside.current = inside;
+      if (root.current && !inside) root.current.open = false;
     };
-    document.addEventListener("pointerdown", outside, true);
-    return () => document.removeEventListener("pointerdown", outside, true);
+    const keyboard = () => {
+      pressedInside.current = false;
+    };
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", keyboard, true);
+    return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", keyboard, true);
+    };
   }, []);
   function close() {
     if (root.current) root.current.open = false;
@@ -31,6 +43,7 @@ export function Menu({ label, items, description, disabled }) {
         // Touch/non-focusing buttons may blur summary with relatedTarget=null.
         // Closing here would hide the action before its click is dispatched.
         if (
+          !pressedInside.current &&
           event.relatedTarget &&
           !event.currentTarget.contains(event.relatedTarget)
         )

@@ -2,7 +2,8 @@ import RecurrenceFields from "../../shared/RecurrenceFields";
 import EdgeInspector from "./EdgeInspector";
 import { tr } from "../../i18n/runtime";
 import { useLocale } from "../../i18n/useLocale";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback, useContext } from "react";
+import { TaskFeedback } from "../feedback";
 import TasksDialog from "../components/ui/TasksDialog";
 import { priorities } from "../labels.uk";
 import Files from "../admin/Files";
@@ -22,6 +23,7 @@ import RoleSelect from "./RoleSelect";
 import DependencySelect from "./DependencySelect";
 import ProcessDiagram from "./ProcessDiagram";
 import TasksButton from "../components/ui/TasksButton";
+import TasksConfirmationDialog from "../components/ui/TasksConfirmationDialog";
 
 export default function ProcessWizard({
   initial,
@@ -60,7 +62,32 @@ export default function ProcessWizard({
     ),
   ];
   useLocale();
+  // Server validation errors of this wizard (e.g. PROCESS_REQUIRED_FIELDS on publish) are shown through the module
+  // error while the wizard is open; when the wizard closes — by ×, Скасувати, Escape or after a successful publish —
+  // an error produced by this session is cleared, so it never lingers on the page or in the next dialog.
+  const feedback = useContext(TaskFeedback);
+  const sessionFailed = useRef(false),
+    clearSessionError = useRef(feedback.clearError);
+  useEffect(() => {
+    clearSessionError.current = feedback.clearError;
+  });
+  useEffect(
+    () => () => {
+      if (sessionFailed.current) clearSessionError.current?.();
+    },
+    [],
+  );
+  const sessionRun = useCallback(
+    async (action, args) => {
+      const result = await run(action, args);
+      if (!result) sessionFailed.current = true;
+      return result;
+    },
+    [run],
+  );
   const [edge, setEdge] = useState(null);
+  // Task awaiting delete confirmation: { key, number, title } (Step 2 row action and the Step 3 inspector).
+  const [deleting, setDeleting] = useState(null);
   const [edgeHistory, setEdgeHistory] = useState([]);
   const readonly =
     initial.status === "published" ||
@@ -147,6 +174,15 @@ export default function ProcessWizard({
     setSelected(t.key);
     setEdge(null);
   };
+  // One delete path for both steps: removeTask drops the task and every dependency / relative-date reference to it.
+  // Edge undo history may point at the removed task, so it is reset.
+  const confirmDelete = () => {
+    update(removeTask(doc, deleting.key));
+    if (selected === deleting.key) setSelected(null);
+    setEdge(null);
+    setEdgeHistory([]);
+    setDeleting(null);
+  };
   const move = (items, i, offset) => {
     const copy = [...items];
     [copy[i], copy[i + offset]] = [copy[i + offset], copy[i]];
@@ -165,7 +201,7 @@ export default function ProcessWizard({
       );
       return;
     }
-    const r = await run(
+    const r = await sessionRun(
       version.id ? "process_save" : "process_create",
       version.id
         ? {
@@ -186,7 +222,7 @@ export default function ProcessWizard({
     setDirty(false);
     if (
       publish &&
-      (await run("process_publish", {
+      (await sessionRun("process_publish", {
         version_id: next.id,
         revision: next.revision,
       }))
@@ -264,7 +300,8 @@ export default function ProcessWizard({
         </div>
         <div className="process-wizard-scroll">
           <p role="alert">{error}</p>
-          {initial.definition.schema_version !== 3 && !readonly && (
+          {/* Only an existing saved version in the old (system-role) format is legacy; a new template never is. */}
+          {initial.id && initial.definition.schema_version !== 3 && !readonly && (
             <p className="process-notice">
               {tr(
                 "Ця версія використовувала попередні правила призначення. Оберіть посади для нової версії. Запущені процеси залишаються незмінними.",
@@ -390,7 +427,8 @@ export default function ProcessWizard({
                         ? undefined
                         : (ids) => update({ ...doc, attachments: ids })
                     }
-                    {...{ run, busy }}
+                    run={sessionRun}
+                    busy={busy}
                   />
                 </div>
               )}
@@ -411,22 +449,30 @@ export default function ProcessWizard({
                         <span>{tr("{n} завдань", { n: s.tasks.length })}</span>
                       </summary>
                       <div className="process-stage-controls">
-                        <input
-                          aria-label={tr("Назва етапу {n}", { n: i + 1 })}
-                          value={s.name}
-                          onChange={(e) =>
-                            stage(s.key, { name: e.target.value })
-                          }
-                        />
-                        <input
-                          aria-label={tr("Опис етапу {n}", { n: i + 1 })}
-                          value={s.description || ""}
-                          onChange={(e) =>
-                            stage(s.key, { description: e.target.value })
-                          }
-                        />
-                        <label>
-                          {tr("Дедлайн етапу: днів від старту")}
+                        <label className="tk-field process-stage-name">
+                          <span className="tk-field-label">{tr("Назва етапу")}</span>
+                          <input
+                            aria-label={tr("Назва етапу {n}", { n: i + 1 })}
+                            value={s.name}
+                            onChange={(e) =>
+                              stage(s.key, { name: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label className="tk-field process-stage-description">
+                          <span className="tk-field-label">{tr("Опис етапу")}</span>
+                          <input
+                            aria-label={tr("Опис етапу {n}", { n: i + 1 })}
+                            value={s.description || ""}
+                            onChange={(e) =>
+                              stage(s.key, { description: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label className="tk-field process-stage-deadline">
+                          <span className="tk-field-label">
+                            {tr("Дедлайн етапу: днів від старту")}
+                          </span>
                           <input
                             type="number"
                             min="0"
@@ -442,41 +488,56 @@ export default function ProcessWizard({
                             }
                           />
                         </label>
-                        <TasksButton
-                          type="button"
-                          disabled={i === 0}
-                          aria-label={tr("Етап вгору")}
-                          onClick={() =>
-                            update({ ...doc, stages: move(doc.stages, i, -1) })
-                          }
-                        >
-                          ↑
-                        </TasksButton>
-                        <TasksButton
-                          type="button"
-                          disabled={i === doc.stages.length - 1}
-                          aria-label={tr("Етап вниз")}
-                          onClick={() =>
-                            update({ ...doc, stages: move(doc.stages, i, 1) })
-                          }
-                        >
-                          ↓
-                        </TasksButton>
-                        <TasksButton
-                          type="button"
-                          disabled={s.tasks.length > 0}
-                          title={tr(
-                            "Спочатку видаліть або перемістіть завдання",
-                          )}
-                          onClick={() =>
-                            update({
-                              ...doc,
-                              stages: doc.stages.filter((x) => x.key !== s.key),
-                            })
-                          }
-                        >
-                          {tr("Видалити етап")}
-                        </TasksButton>
+                        <div className="process-stage-actions">
+                          <TasksButton
+                            type="button"
+                            size="sm"
+                            icon="arrowUp"
+                            iconOnly
+                            disabled={i === 0}
+                            aria-label={tr("Етап вгору")}
+                            title={tr("Етап вгору")}
+                            onClick={() =>
+                              update({ ...doc, stages: move(doc.stages, i, -1) })
+                            }
+                          >
+                            {tr("Етап вгору")}
+                          </TasksButton>
+                          <TasksButton
+                            type="button"
+                            size="sm"
+                            icon="arrowDown"
+                            iconOnly
+                            disabled={i === doc.stages.length - 1}
+                            aria-label={tr("Етап вниз")}
+                            title={tr("Етап вниз")}
+                            onClick={() =>
+                              update({ ...doc, stages: move(doc.stages, i, 1) })
+                            }
+                          >
+                            {tr("Етап вниз")}
+                          </TasksButton>
+                          <TasksButton
+                            type="button"
+                            size="sm"
+                            variant="danger"
+                            icon="trash"
+                            disabled={s.tasks.length > 0}
+                            title={
+                              s.tasks.length > 0
+                                ? tr("Спочатку видаліть або перемістіть завдання")
+                                : undefined
+                            }
+                            onClick={() =>
+                              update({
+                                ...doc,
+                                stages: doc.stages.filter((x) => x.key !== s.key),
+                              })
+                            }
+                          >
+                            {tr("Видалити етап")}
+                          </TasksButton>
+                        </div>
                       </div>
                       <div className="process-stage-table">
                         <table>
@@ -557,42 +618,82 @@ export default function ProcessWizard({
                                   />
                                 </td>
                                 <td>
-                                  <TasksButton
-                                    type="button"
-                                    aria-label={tr("Деталі {n}", {
-                                      n: `${i + 1}.${j + 1}`,
-                                    })}
-                                    onClick={() => {
-                                      setSelected(t.key);
-                                      setStep(2);
-                                    }}
-                                  >
-                                    …
-                                  </TasksButton>
-                                  <TasksButton
-                                    type="button"
-                                    disabled={j === 0}
-                                    aria-label={tr("Завдання вгору")}
-                                    onClick={() =>
-                                      stage(s.key, {
-                                        tasks: move(s.tasks, j, -1),
-                                      })
-                                    }
-                                  >
-                                    ↑
-                                  </TasksButton>
-                                  <TasksButton
-                                    type="button"
-                                    disabled={j === s.tasks.length - 1}
-                                    aria-label={tr("Завдання вниз")}
-                                    onClick={() =>
-                                      stage(s.key, {
-                                        tasks: move(s.tasks, j, 1),
-                                      })
-                                    }
-                                  >
-                                    ↓
-                                  </TasksButton>
+                                  <div className="process-task-actions">
+                                    <TasksButton
+                                      type="button"
+                                      size="sm"
+                                      icon="open"
+                                      iconOnly
+                                      aria-label={tr("Деталі {n}", {
+                                        n: `${i + 1}.${j + 1}`,
+                                      })}
+                                      title={tr("Деталі {n}", {
+                                        n: `${i + 1}.${j + 1}`,
+                                      })}
+                                      onClick={() => {
+                                        setSelected(t.key);
+                                        setStep(2);
+                                      }}
+                                    >
+                                      {tr("Деталі {n}", { n: `${i + 1}.${j + 1}` })}
+                                    </TasksButton>
+                                    <TasksButton
+                                      type="button"
+                                      size="sm"
+                                      icon="arrowUp"
+                                      iconOnly
+                                      disabled={j === 0}
+                                      aria-label={tr("Завдання вгору")}
+                                      title={tr("Завдання вгору")}
+                                      onClick={() =>
+                                        stage(s.key, {
+                                          tasks: move(s.tasks, j, -1),
+                                        })
+                                      }
+                                    >
+                                      {tr("Завдання вгору")}
+                                    </TasksButton>
+                                    <TasksButton
+                                      type="button"
+                                      size="sm"
+                                      icon="arrowDown"
+                                      iconOnly
+                                      disabled={j === s.tasks.length - 1}
+                                      aria-label={tr("Завдання вниз")}
+                                      title={tr("Завдання вниз")}
+                                      onClick={() =>
+                                        stage(s.key, {
+                                          tasks: move(s.tasks, j, 1),
+                                        })
+                                      }
+                                    >
+                                      {tr("Завдання вниз")}
+                                    </TasksButton>
+                                    <TasksButton
+                                      type="button"
+                                      size="sm"
+                                      variant="danger"
+                                      icon="trash"
+                                      iconOnly
+                                      aria-label={tr("Видалити завдання {n}", {
+                                        n: `${i + 1}.${j + 1}`,
+                                      })}
+                                      title={tr("Видалити завдання {n}", {
+                                        n: `${i + 1}.${j + 1}`,
+                                      })}
+                                      onClick={() =>
+                                        setDeleting({
+                                          key: t.key,
+                                          number: `${i + 1}.${j + 1}`,
+                                          title: t.title,
+                                        })
+                                      }
+                                    >
+                                      {tr("Видалити завдання {n}", {
+                                        n: `${i + 1}.${j + 1}`,
+                                      })}
+                                    </TasksButton>
+                                  </div>
                                 </td>
                               </tr>
                             ))}
@@ -1026,7 +1127,8 @@ export default function ProcessWizard({
                               : (ids) =>
                                   patch(current.key, { attachments: ids })
                           }
-                          {...{ run, busy }}
+                          run={sessionRun}
+                    busy={busy}
                         />
                       </>
                     )}
@@ -1034,16 +1136,13 @@ export default function ProcessWizard({
                       variant="danger"
                       className="danger"
                       type="button"
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            tr("Видалити завдання та його зв’язки?"),
-                          )
-                        ) {
-                          update(removeTask(doc, current.key));
-                          setSelected(null);
-                        }
-                      }}
+                      onClick={() =>
+                        setDeleting({
+                          key: current.key,
+                          number: current.number,
+                          title: current.title,
+                        })
+                      }
                     >
                       {tr("Видалити завдання")}
                     </TasksButton>
@@ -1091,6 +1190,20 @@ export default function ProcessWizard({
           </small>
         </footer>
       </div>
+      {deleting && (
+        <TasksConfirmationDialog
+          danger
+          title={tr("Видалити завдання {n}?", { n: deleting.number })}
+          text={
+            deleting.title?.trim()
+              ? tr("«{name}» буде видалено з етапу разом із його зв’язками: інші завдання більше не залежатимуть від нього.", { name: deleting.title.trim() })
+              : tr("Завдання буде видалено з етапу разом із його зв’язками: інші завдання більше не залежатимуть від нього.")
+          }
+          confirmLabel={tr("Видалити")}
+          onConfirm={confirmDelete}
+          onCancel={() => setDeleting(null)}
+        />
+      )}
     </TasksDialog>
   );
 }
@@ -1102,7 +1215,7 @@ function Duration({ task, onChange, capacity }) {
         : [],
     known = presets.find((p) => p.minutes === task.estimated_minutes);
   return (
-    <>
+    <div className="process-duration">
       <select
         aria-label={tr("Тривалість")}
         value={known?.minutes || "custom"}
@@ -1143,6 +1256,6 @@ function Duration({ task, onChange, capacity }) {
           ? tr("{n} хв за налаштуваннями", { n: day })
           : tr("задайте тривалість у хвилинах")}
       </small>
-    </>
+    </div>
   );
 }

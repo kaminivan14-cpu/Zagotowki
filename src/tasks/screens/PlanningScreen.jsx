@@ -1,4 +1,4 @@
-import { getLocale } from "../../i18n/runtime";
+import { getLocale, tr } from "../../i18n/runtime";
 import { useContext, useEffect, useRef, useState } from "react";
 import { read, errorText, operationKey } from "../client";
 import { planningRange, dayLabel, addDays } from "../dateTime";
@@ -17,6 +17,7 @@ import TaskCard from "../components/TaskCard";
 import PlanningTaskRow from "../components/PlanningTaskRow";
 import "../planning.css";
 import TasksButton from "../components/ui/TasksButton";
+import TasksStateMessage from "../components/ui/TasksStateMessage";
 export default function PlanningScreen({
   context,
   run,
@@ -136,7 +137,7 @@ export default function PlanningScreen({
   const planned = data?.tasks.filter((t) => t.status !== "cancelled") || [];
   return (
     <section className="tasks-planning">
-      <h2>{mode === "week" ? L.title : "Планування"}</h2>
+      <h2>{mode === "week" ? L.title : tr("Планування")}</h2>
       {mode === "week" && <p className="planning-subtitle">{L.subtitle}</p>}
       <div className="task-actions planning-entry">
         <TasksButton
@@ -144,25 +145,25 @@ export default function PlanningScreen({
           aria-pressed={mode === "week"}
           onClick={() => setMode("week")}
         >
-          Запланувати тиждень
+          {tr("Запланувати тиждень")}
         </TasksButton>
         <TasksButton
           type="submit"
           aria-pressed={mode === "month"}
           onClick={() => setMode("month")}
         >
-          Запланувати місяць
+          {tr("Запланувати місяць")}
         </TasksButton>
         {mode && (
           <label className="planning-employee">
-            Співробітник
+            {tr("Співробітник")}
             <select
               value={employee}
               onChange={(e) => setEmployee(e.target.value)}
             >
               {people.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.id === context.employee_id ? "Я" : p.name}
+                  {p.id === context.employee_id ? tr("Я") : p.name}
                 </option>
               ))}
             </select>
@@ -217,12 +218,12 @@ export default function PlanningScreen({
             </>
           )}
           {!data ? (
-            <p role="status">Завантаження плану…</p>
+            <TasksStateMessage kind="loading" text={tr("Завантаження плану…")} />
           ) : (
             <>
               {mode === "week" ? (
                 <div className="planning-layout">
-                  <div className="planning-days" aria-label="Дні тижня">
+                  <div className="planning-days" aria-label={tr("Дні тижня")}>
                     {data.days.map((day) => {
                       const tasks = data.tasks.filter(
                           (t) =>
@@ -278,7 +279,7 @@ export default function PlanningScreen({
                                   })
                                 }
                               >
-                                Перевірити навантаження
+                                {tr("Перевірити навантаження")}
                               </TasksButton>
                             )}
                           </div>
@@ -294,7 +295,7 @@ export default function PlanningScreen({
                             {!tasks.length && (
                               <p className="planning-empty">
                                 {data.next_cursor
-                                  ? "Завантажте решту задач для повного перегляду."
+                                  ? tr("Завантажте решту задач для повного перегляду.")
                                   : L.emptyDay}
                               </p>
                             )}
@@ -451,7 +452,7 @@ export default function PlanningScreen({
                                 ).length),
                             0,
                           )}{" "}
-                          завдань
+                          {tr("завдань")}
                         </p>
                         {data.tasks
                           .filter((t) =>
@@ -478,11 +479,11 @@ export default function PlanningScreen({
                   disabled={busy || loadingMore}
                   onClick={more}
                 >
-                  Завантажити ще завдання
+                  {tr("Завантажити ще завдання")}
                 </TasksButton>
               )}
               <section className="planning-unplanned">
-                <h3>Незаплановані завдання</h3>
+                <h3>{tr("Незаплановані завдання")}</h3>
                 {data.unplanned.length ? (
                   data.unplanned.map((task) => (
                     <PlanningTaskRow
@@ -494,12 +495,12 @@ export default function PlanningScreen({
                     />
                   ))
                 ) : (
-                  <p>Незапланованих завдань немає.</p>
+                  <p>{tr("Незапланованих завдань немає.")}</p>
                 )}
               </section>
               {recommendations.length > 0 && (
                 <section>
-                  <h3>Рекомендації</h3>
+                  <h3>{tr("Рекомендації")}</h3>
                   {recommendations.map((r) => (
                     <article key={r.id}>
                       <p>
@@ -515,7 +516,7 @@ export default function PlanningScreen({
                           })
                         }
                       >
-                        Підтвердити
+                        {tr("Підтвердити")}
                       </TasksButton>
                       <TasksButton
                         type="submit"
@@ -527,7 +528,7 @@ export default function PlanningScreen({
                           })
                         }
                       >
-                        Відхилити
+                        {tr("Відхилити")}
                       </TasksButton>
                     </article>
                   ))}
@@ -538,19 +539,19 @@ export default function PlanningScreen({
         </>
       )}
       <section>
-        <h3>Очікує погодження</h3>
+        <h3>{tr("Очікує погодження")}</h3>
         {approvals.length ? (
           approvals.map((r) => (
             <article key={r.id}>
               <h4>{r.title}</h4>
               <p>
                 {r.request_type === "reschedule"
-                  ? "Перенесення"
-                  : "Створення завдання"}{" "}
+                  ? tr("Перенесення")
+                  : tr("Створення завдання")}{" "}
                 · {r.reason}
               </p>
               {r.requested_value.planned_date && (
-                <p>Нова дата: {dayLabel(r.requested_value.planned_date)}</p>
+                <p>{tr("Нова дата")}: {dayLabel(r.requested_value.planned_date)}</p>
               )}
               {context.capabilities.includes("tasks.approve") && (
                 <>
@@ -566,7 +567,7 @@ export default function PlanningScreen({
                       )
                     }
                   >
-                    Підтвердити
+                    {tr("Підтвердити")}
                   </TasksButton>
                   <TasksButton
                     type="submit"
@@ -580,14 +581,14 @@ export default function PlanningScreen({
                       )
                     }
                   >
-                    Відхилити
+                    {tr("Відхилити")}
                   </TasksButton>
                 </>
               )}
             </article>
           ))
         ) : (
-          <p>Немає запитів на погодження.</p>
+          <p>{tr("Немає запитів на погодження.")}</p>
         )}
       </section>
     </section>

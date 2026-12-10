@@ -219,10 +219,14 @@
   display: flex;
   flex-direction: column;
 }
+/* The dialog has only a max-height, so its height comes from the content. The body takes its content height
+   (`flex-basis: auto`) and shrinks to the max-height, where it scrolls. `flex: 1` (a 0% basis) collapsed the whole
+   dialog to its border in Safari 18 (owner report 2026-11-30): the percentage was resolved against the not yet
+   known dialog height as 0. */
 .tasks-app .tasks-dialog .tasks-app {
-  min-height: auto;
+  min-height: 0;
   overflow-y: auto;
-  flex: 1;
+  flex: 1 1 auto;
   padding: 20px 24px 24px;
   position: relative;
 }
@@ -450,7 +454,7 @@
   width: auto;
   border: 1px solid var(--tk-border-strong);
   border-radius: 8px;
-  background: #fff;
+  background-color: #fff;
 }
 .tasks-app .tasks-dialog .tasks-dialog-language .sr-only {
   position: absolute;

@@ -73,13 +73,32 @@
   background: var(--tk-primary-soft);
   color: var(--tk-primary);
 }
+/* Long titles start at the left and end with «…» (owner report 2026-11-24, «Залежності»): the shared .tk-btn centres
+   its content, so a title wider than the button was clipped on both ends and its start was hidden; ellipsis does not
+   work on a flex box itself, hence the inner .task-crumb-text. The full title is in the button's tooltip. */
+.work-shell .tk-btn.task-crumb,
+.tasks-app .tk-btn.task-crumb {
+  justify-content: flex-start;
+  min-width: 0;
+}
+.task-crumb .task-tree-id {
+  flex: none;
+}
+.task-crumb-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .task-workspace-titlebar {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
 }
 .tasks-app .task-workspace-title {
-  flex: 1;
+  flex: 1 1 280px;
+  min-width: 0;
   margin: 0;
   font-size: 22px;
   line-height: 1.3;
@@ -106,16 +125,57 @@
   align-items: center;
   gap: 8px;
 }
+/* Right side of the title row: execution buttons (one horizontal row) + the «⋯» menu. */
+.task-workspace-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  max-width: 100%;
+}
 .tasks-app .task-workspace-head .task-manual-actions {
-  margin: 4px 0 0;
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+.tasks-app .task-workspace-head .task-manual-actions .task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .tasks-app .task-workspace-head .task-manual-actions .task-actions button {
+  flex: none;
   min-height: 38px;
   font-size: 14px;
 }
-.tasks-app .task-workspace-head .task-manual-actions form {
-  margin: 10px 0 0;
-  padding: 12px;
+.tasks-app.work-shell .task-workspace-head .task-actions-hint {
+  max-width: 360px;
+  margin: 0;
+  text-align: right;
+}
+.tasks-app .task-workspace-head .task-complete-confirm {
+  display: grid;
+  gap: 10px;
+  width: min(380px, 100%);
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-radius-sm);
+  background: #f8fafc;
+  text-align: left;
+}
+.tasks-app .task-workspace-head .task-complete-confirm p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--tk-text-2);
+}
+.tasks-app .task-workspace-head .task-complete-confirm .task-actions button {
+  min-height: 32px;
+  font-size: 13px;
 }
 .task-workspace-body {
   display: grid;
@@ -127,6 +187,9 @@
   display: grid;
   gap: 14px;
   min-width: 0;
+  /* Sections keep their content height; without this the rows stretch to the properties column and leave
+     large empty areas under the description and subtasks. */
+  align-content: start;
 }
 .task-section {
   background: var(--tk-surface);
@@ -164,6 +227,13 @@
 .task-subtasks {
   display: grid;
   gap: 8px;
+  justify-items: start;
+}
+.task-subtasks > :is(.task-subtasks-head, .task-subtask-list, .task-quick-create) {
+  justify-self: stretch;
+}
+.tasks-app .task-subtasks > p {
+  margin: 0;
 }
 .task-subtasks-head {
   display: flex;
@@ -489,25 +559,36 @@
 .task-search-select {
   position: relative;
   width: 100%;
+  min-width: 0;
 }
+/* Floating result list: exactly the field's width, above the following content, scrolls itself. */
 .task-search-results {
-  margin-top: 6px;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
   padding: 6px;
   border: 1px solid var(--tk-border);
-  border-radius: 8px;
+  border-radius: var(--tk-radius-sm);
   background: var(--tk-surface);
-  box-shadow: var(--tk-shadow);
+  box-shadow: var(--tk-shadow-lg);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
-  max-height: 260px;
-  overflow: auto;
+  max-height: min(300px, 50vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .tasks-app .task-search-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
   width: 100%;
-  min-height: 36px;
+  min-width: 0;
+  min-height: 38px;
   margin: 0;
   padding: 6px 8px;
   border: 0;
@@ -515,11 +596,34 @@
   background: transparent;
   color: var(--tk-text);
   font: inherit;
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
+  white-space: nowrap;
 }
-.tasks-app .task-search-item:hover {
+.tasks-app .task-search-item:hover,
+.tasks-app .task-search-item:focus-visible {
   background: var(--tk-primary-soft);
+}
+.task-search-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The assignee is secondary: second line under the title, truncated. */
+.tasks-app .task-search-item .task-search-assignee {
+  grid-column: 2 / -1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.tasks-app .task-search-item .tk-badge {
+  white-space: nowrap;
 }
 .tasks-app .task-search-results p {
   margin: 4px 8px;
@@ -945,7 +1049,7 @@
 .work-shell .tk-create-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   padding: 14px 28px;
   background: var(--tk-surface);
@@ -1003,6 +1107,14 @@
   .tk-create-section-head p {
     padding-left: 0;
   }
+  /* Cancel and Create share the footer width equally on phones. */
+  .work-shell .tk-create-foot > .tk-btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .work-shell .tk-create-foot .tk-btn-primary {
+    min-width: 0;
+  }
 }
 
 /* Workspace on mid-width screens (2026-11-12): sections shrink with the column, subtask metadata wraps under
@@ -1026,4 +1138,351 @@
 .work-shell .task-subtask .task-subtask-title {
   flex: 1 1 160px;
   min-width: 140px;
+}
+
+/* РБ-015: editable checklist */
+.task-checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+.task-checklist-box {
+  flex: 0 0 auto;
+}
+.tasks-app .task-checklist-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.tasks-app button.task-checklist-text {
+  cursor: text;
+}
+.tasks-app button.task-checklist-text:hover,
+.tasks-app button.task-checklist-text:focus-visible {
+  border-color: var(--tk-border);
+}
+.tasks-app .task-checklist-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.task-checklist-tools {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+/* Space between the last item (also while it is being edited, focus ring included) and «Новий пункт переліку»
+   (owner request 2026-11-25). Specific enough to win over the shared «.work-shell form.tk-form { margin: 0 }». */
+.work-shell .task-checklist + form.task-inline-form {
+  margin-top: 10px;
+}
+/* РБ-016: collapsible Activity; the panel height animates instead of jumping. */
+.tasks-app .task-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.task-section-chevron {
+  color: var(--tk-text-3);
+}
+.task-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.2s ease;
+}
+.task-collapse.is-open {
+  grid-template-rows: 1fr;
+}
+.task-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-collapse {
+    transition: none;
+  }
+}
+/* РБ-021: comment menu, edit form, «(змінено)» and the deleted-comment placeholder */
+.task-comment-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tasks-app .task-comment-meta .task-comment-menu {
+  margin-left: auto;
+}
+.task-comment-edited {
+  color: var(--tk-text-3);
+  font-size: 12px;
+}
+.task-comment.is-deleted {
+  align-items: center;
+}
+.task-comment-tombstone {
+  width: 30px;
+  flex: 0 0 30px;
+}
+.task-comment.is-deleted .task-comment-text {
+  font-style: italic;
+}
+/* РБ-021 replies: one thread per top-level comment; replies indented under it, the separator sits between threads */
+.task-comment-list > .task-comment-thread {
+  border-bottom: 1px solid var(--tk-border);
+  padding-bottom: 4px;
+}
+.task-comment-list > .task-comment-thread:last-child {
+  border-bottom: 0;
+}
+.task-comment-thread .task-comment {
+  border-bottom: 0;
+}
+.task-comment-replies {
+  list-style: none;
+  margin: 0 0 4px 15px;
+  padding: 0 0 0 14px;
+  border-left: 2px solid var(--tk-border);
+  display: grid;
+  gap: 0;
+}
+.task-comment-replies .task-comment {
+  padding: 6px 0;
+}
+.tasks-app .task-comment-body .task-comment-reply-action {
+  margin-top: 2px;
+  padding-left: 0;
+  font-size: 12px;
+}
+.task-comment-reply-form {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 8px 29px;
+}
+/* 202611290001: «↪ Відповідь на коментар …» above a reply to a reply; jumps to that comment */
+/* plain text link: the generic `.tasks-app button` (46px min-height, border, hover background) does not apply */
+.tasks-app .task-comment-body .task-comment-reply-target {
+  display: block;
+  max-width: 100%;
+  min-height: 0;
+  height: auto;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--tk-text-3);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+/* the quote is at most 10 characters + «…» (CommentsSection excerpt): kept on one line, the label may wrap */
+.task-comment-reply-target q {
+  white-space: nowrap;
+  font-style: italic;
+}
+.tasks-app .task-comment-body .task-comment-reply-target:hover:not(:disabled),
+.tasks-app .task-comment-body .task-comment-reply-target:focus-visible {
+  background: none;
+  color: var(--tk-primary);
+}
+.tasks-app .task-comment-body .task-comment-reply-target:focus-visible {
+  outline-offset: 2px;
+}
+.tasks-app .task-comment-reply-target:hover q {
+  text-decoration: underline;
+}
+.task-comment.is-highlighted {
+  background: var(--tk-primary-soft);
+  border-radius: var(--tk-radius-sm);
+  box-shadow: 0 0 0 6px var(--tk-primary-soft);
+  transition: background-color 0.3s ease, box-shadow 0.3s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-comment.is-highlighted {
+    transition: none;
+  }
+}
+/* РБ-026: Backlog transition form */
+.task-backlog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+/* РБ-027: create-type selector */
+.tk-create-head .tk-create-type {
+  margin: 12px 0 8px;
+  flex-wrap: wrap;
+}
+/* РБ-023: recurrence rule editor and template card */
+/* Rule editor panel (create dialog side column and the wide template dialog): fields are stacked label-over-control,
+   left aligned, in an auto-fill grid, so the same markup reads as a compact column or a single row. */
+.recurrence-rule-panel {
+  display: grid;
+  gap: 14px;
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-radius-sm);
+  padding: 14px;
+  margin: 2px 0 0;
+  min-width: 0;
+}
+.recurrence-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+/* (0,3,1): beats the legacy `.tasks-app .recurrence-control-panel label` (centred, wrapping inline row). */
+.tasks-app .recurrence-rule-panel label.tk-field {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  text-align: left;
+}
+.tasks-app .recurrence-rule-panel label.tk-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 10px;
+}
+.recurrence-rule-days {
+  display: grid;
+  gap: 6px;
+}
+.recurrence-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  max-width: 420px;
+}
+.tasks-app .recurrence-rule-panel .recurrence-day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 2px;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: var(--tk-radius-sm);
+  background: var(--tk-surface);
+  color: var(--tk-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+/* The real checkbox covers the chip (invisible), so clicks and focus land on it. */
+.tasks-app .recurrence-rule-panel .recurrence-day input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.tasks-app .recurrence-rule-panel .recurrence-day:hover:not(.is-on) {
+  border-color: var(--tk-primary);
+  color: var(--tk-primary);
+}
+.tasks-app .recurrence-rule-panel .recurrence-day.is-on {
+  background: var(--tk-primary);
+  border-color: var(--tk-primary);
+  color: #fff;
+}
+.tasks-app .recurrence-rule-panel .recurrence-day:has(input:focus-visible) {
+  outline: 3px solid #93b4f5;
+  outline-offset: 2px;
+}
+.tasks-app .recurrence-rule-panel .recurrence-day:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tasks-app .recurrence-rule-panel .recurrence-rule-preview,
+.tasks-app .recurrence-rule-panel .tk-inline-error {
+  margin: 0;
+  font-size: 13px;
+}
+.recurring-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.recurring-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.recurring-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.recurring-children,
+.recurring-instances,
+.recurring-history {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.recurring-child-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+/* Task workspace on phones: the execution actions take the full width under the title (two equal buttons in one
+   row, the «⋯» menu at the end) instead of a narrow right-hand column that stacked them. */
+@media (max-width: 600px) {
+  .task-workspace-actions {
+    flex: 1 1 100%;
+    align-items: center;
+  }
+  .tasks-app .task-workspace-head .task-manual-actions {
+    flex: 1 1 auto;
+    justify-items: stretch;
+  }
+  /* Two equal buttons side by side when they fit, otherwise one full-width button per row. */
+  .tasks-app .task-workspace-head .task-manual-actions > .task-actions > .tk-btn {
+    flex: 1 1 150px;
+  }
+  .tasks-app.work-shell .task-workspace-head .task-actions-hint {
+    max-width: none;
+    text-align: left;
+  }
+  .tasks-app .task-workspace-head .task-complete-confirm {
+    width: 100%;
+  }
 }

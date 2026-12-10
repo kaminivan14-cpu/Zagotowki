@@ -1,9 +1,11 @@
 import ModalClose from "../ui/ModalClose";
 import { pinRoles } from "./loginRoles";
 import EmailInvite from "./EmailInvite";
+import { loadEmployeeAccess, legacyInvitationsPossible } from "./accessSource";
+import { accessLabels } from "../tasks/admin/accessApi";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabase";
-import { canManageEmployee, roleLabels } from "./session";
+import { canAssignRole, canManageEmployee, roleLabels } from "./session";
 import ManageEmployeePin from "./ManageEmployeePin";
 
 export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
@@ -16,12 +18,31 @@ export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
   const actionPending = useRef(false);
   const [pinEmployee, setPinEmployee] = useState(null);
   const [employees, setEmployees] = useState([]);
+  // `form` edits an existing employee. РБ-028: new employees are added only in Work → Admin panel → «Додати
+  // працівника» (canonical command); this screen keeps editing, PIN and deactivation.
   const [form, setForm] = useState(null);
   const [actionBusy, setBusy] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const busy = actionBusy || pinBusy;
   const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
+  // One access lookup per load (src/auth/accessSource.js): legacy invitations here, Plan 2 access is managed in the
+  // Work admin panel (this screen only shows its status), nothing when the server has neither.
+  const canSeeAccess = ["owner", "administrator"].includes(pracownik.role);
+  const [accessInfo, setAccessInfo] = useState(null);
+  const [accessRevision, setAccessRevision] = useState(0);
+  useEffect(() => {
+    if (!canSeeAccess) return;
+    let alive = true;
+    loadEmployeeAccess(supabase, {
+      legacy: legacyInvitationsPossible(import.meta.env.VITE_SUPABASE_URL),
+    })
+      .then((info) => alive && setAccessInfo(info))
+      .catch(() => alive && setAccessInfo({ source: "failed" }));
+    return () => {
+      alive = false;
+    };
+  }, [canSeeAccess, revision, accessRevision]);
   useEffect(() => {
     let alive = true;
     supabase
@@ -75,13 +96,13 @@ export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
   };
   const save = async (event) => {
     event.preventDefault();
-    if (busy || actionPending.current) return;
+    if (!form?.id || busy || actionPending.current) return;
     actionPending.current = true;
     setBusy(true);
     setMessage("");
     try {
       const { error } = await supabase.rpc("auth_save_employee", {
-        p_employee_id: form.id || null,
+        p_employee_id: form.id,
         p_name: form.name.trim(),
         p_role: form.role,
         p_location_id: form.location_id || null,
@@ -113,20 +134,10 @@ export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
         </button>
       </header>
       <main>
-        <button
-          disabled={busy}
-          onClick={() => {
-            setPinEmployee(null);
-            setForm({
-              name: "",
-              role: "crafter",
-              location_id: pracownik.location_id || "",
-              active: true,
-            });
-          }}
-        >
-          Dodaj pracownika
-        </button>
+        <p className="employee-create-hint" role="note">
+          Nowych pracowników dodajesz w module Robota → Panel administracyjny →
+          „Dodaj pracownika” (wymagany adres e-mail).
+        </p>
         <p role="status">{message}</p>
         <label>
           Widok pracowników
@@ -193,9 +204,9 @@ export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
           disabled={busy || Boolean(confirmation)}
           style={{ border: 0, padding: 0, margin: 0 }}
         >
-          {form && (
+          {form?.id && (
             <form className="produkt auth-form" onSubmit={save}>
-              <h2>{form.id ? `Edytuj: ${form.name}` : "Nowy pracownik"}</h2>
+              <h2>{`Edytuj: ${form.name}`}</h2>
               <label>
                 Imię
                 <input
@@ -224,11 +235,13 @@ export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
                         "specialist",
                       ]
                     : ["crafter", "sushi-master", "shift-manager", "su-chef"]
-                  ).map((role) => (
-                    <option key={role} value={role}>
-                      {roleLabels[role] || role}
-                    </option>
-                  ))}
+                  )
+                    .filter((role) => canAssignRole(pracownik, role))
+                    .map((role) => (
+                      <option key={role} value={role}>
+                        {roleLabels[role] || role}
+                      </option>
+                    ))}
                 </select>
               </label>
               <label>
@@ -279,6 +292,14 @@ export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
               </button>
             </form>
           )}
+          {canSeeAccess &&
+            accessInfo?.source === "none" &&
+            accessInfo.reason === "NOT_INSTALLED" && (
+              <p className="tk-muted" role="status">
+                Запрошення та керування входом працівників ще не встановлені на
+                цьому сервері.
+              </p>
+            )}
           <div className="produkty">
             {employees
               .filter((e) =>
@@ -291,9 +312,29 @@ export default function EmployeesScreen({ pracownik, lokale, onPowrot }) {
               .map((e) => (
                 <div className="produkt employee-card" key={e.id}>
                   <h2>{e.name}</h2>
-                  {["owner", "administrator"].includes(pracownik.role) && (
-                    <EmailInvite employee={e} revision={revision} />
-                  )}
+                  {canSeeAccess &&
+                    canAssignRole(pracownik, e.role) &&
+                    (accessInfo?.source === "plan2"
+                      ? accessInfo.rows.get(e.id) && (
+                          <small className="email-access">
+                            {accessLabels[accessInfo.rows.get(e.id).status] ||
+                              accessInfo.rows.get(e.id).status}
+                          </small>
+                        )
+                      : accessInfo?.source !== "none" && (
+                          <EmailInvite
+                            employee={e}
+                            access={accessInfo?.rows?.get(e.id)}
+                            lookup={
+                              !accessInfo
+                                ? "loading"
+                                : accessInfo.source === "failed"
+                                  ? "failed"
+                                  : "loaded"
+                            }
+                            onChanged={() => setAccessRevision((n) => n + 1)}
+                          />
+                        ))}
                   <p>
                     {e.role} ·{" "}
                     {lokale.find((l) => String(l.id) === String(e.location_id))

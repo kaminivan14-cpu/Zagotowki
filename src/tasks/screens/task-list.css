@@ -387,9 +387,11 @@
   padding: 0;
 }
 .work-shell .task-list-view-options button {
-  display: flex;
+  /* РБ-019: label column + fixed counter column, identical for selected and unselected options */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.6em;
   align-items: center;
-  justify-content: space-between;
+  justify-items: start;
   gap: 10px;
   width: 100%;
   padding: 8px 10px;
@@ -639,11 +641,20 @@
   gap: 8px;
   flex: 1;
   min-width: 0;
+  max-width: 100%;
 }
 .work-shell .task-quick-create input {
-  flex: 1;
-  min-width: 160px;
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 0;
   min-height: 34px;
+}
+.work-shell .task-quick-create > .tk-btn {
+  flex: none;
+}
+/* The inline «add subtask» row stays inside the table width (its colSpan covers only visible columns). */
+.work-shell .task-tree-quick .task-tree-title {
+  width: 100%;
 }
 .task-list-refreshing {
   opacity: 0.6;
@@ -684,14 +695,39 @@
   border: 0;
   border-radius: 0;
 }
+/* The title block takes the free space and wraps its description (owner request 2026-11-24): a long view description
+   («Релевантні мені») used to push the whole action group onto its own line. The actions now stay beside the title
+   while the title keeps at least 220 px (description in about two lines) and move down only on narrower layouts. */
 .tk-page-title {
   display: grid;
   gap: 4px;
-  min-width: 0;
+  flex: 1 1 220px;
+  min-width: min-content;
 }
 .work-shell .tk-page-title .task-list-view-trigger {
   min-height: 38px;
   padding: 0 6px 0 0;
+}
+/* The view selector never wraps (CI on Linux, 2026-12-09: with a wider system font — DejaVu Sans — «Релевантні мені»
+   took two lines at 1100 px, where the title keeps only ~220 px beside the actions). The title of the task list may
+   shrink to its flex basis; the selector then ends with «…» instead of wrapping (the full name stays in the options
+   list and in the button's accessible name). With the macOS / Windows default fonts the name fits as before. */
+.work-shell .tk-page-title:has(.task-list-view-trigger) {
+  min-width: 0;
+}
+.work-shell .tk-page-title > .tk-popover:has(> .task-list-view-trigger),
+.work-shell .tk-page-title .task-list-view-trigger {
+  max-width: 100%;
+  min-width: 0;
+}
+.work-shell .tk-page-title .task-list-view-trigger h2 {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-shell .tk-page-title .task-list-view-trigger > svg {
+  flex: none;
 }
 .work-shell .tk-page-description {
   margin: 0;
@@ -704,6 +740,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  flex: 0 0 auto;
 }
 .tk-list-card {
   background: var(--tk-surface);
@@ -1057,4 +1094,229 @@
   border-bottom: 1px solid var(--tk-border);
   color: var(--tk-text);
   font-size: 13px;
+}
+
+/* РБ-019: the counter column is right-aligned at the same x for every view option. */
+.work-shell .task-list-view-options button > .tk-tab-count {
+  justify-self: end;
+}
+/* РБ-017: closed rows (shown with «Показати закриті») are muted but stay readable and clickable. */
+.task-tree-row.is-closed > td {
+  color: var(--tk-text-3);
+}
+.task-tree-row.is-closed .task-tree-name {
+  color: var(--tk-text-3);
+}
+.work-shell .task-show-closed {
+  white-space: nowrap;
+  font-size: 14px;
+}
+/* РБ-018: multi-select filter dropdowns */
+.work-shell .task-multi-trigger {
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 140px;
+  max-width: 100%;
+  font-weight: 500;
+}
+.task-multi-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.work-shell .task-multi-trigger.is-active {
+  border-color: var(--tk-primary);
+  color: var(--tk-primary);
+}
+.work-shell .task-multi-panel {
+  min-width: 230px;
+  padding: 6px;
+}
+/* One option per row: checkbox and text side by side, the whole row is the hit target. */
+.work-shell .task-multi-options .tk-check {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.work-shell .task-multi-options .tk-check:hover {
+  background: var(--tk-bg);
+}
+.work-shell .task-multi-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+.work-shell .task-multi-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+  border-top: 1px solid var(--tk-border);
+  padding-top: 6px;
+}
+@media (max-width: 640px) {
+  .work-shell .task-multi-trigger {
+    min-width: 0;
+    width: 100%;
+  }
+}
+/* РБ-024: generated instance marker and the group label of independent child instances */
+.task-tree-recurring {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 4px;
+  color: var(--tk-primary);
+}
+.task-tree-group {
+  margin-inline-start: 6px;
+  color: var(--tk-text-3);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+/* РБ-023: recurring templates section */
+.recurring-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+/* Fixed layout: the table fits its card; titles, rules and names truncate or wrap inside their column. */
+.work-shell .recurring-table {
+  table-layout: fixed;
+  min-width: 680px;
+}
+.work-shell .recurring-table .recurring-col-rule {
+  width: 24%;
+}
+.work-shell .recurring-table .recurring-col-assignee {
+  width: 17%;
+}
+.work-shell .recurring-table .recurring-col-next {
+  width: 124px;
+}
+.work-shell .recurring-table .recurring-col-status {
+  width: 172px;
+}
+.work-shell .tk-table.recurring-table th {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+/* Status: «Активне / Неактивне» and the switch always on one line (the rule text may take two lines instead). */
+.work-shell .recurring-table .tk-switch {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.work-shell .recurring-table .tk-switch-text {
+  min-width: 76px;
+}
+.work-shell .recurring-table td:nth-child(2) {
+  white-space: normal;
+}
+.work-shell .recurring-table td:nth-child(5) .tk-switch-description {
+  white-space: normal;
+}
+.work-shell .recurring-open.tk-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.work-shell .recurring-open .tk-icon {
+  flex: none;
+}
+.recurring-kind {
+  flex: none;
+  white-space: nowrap;
+}
+.work-shell .recurring-table .tk-person {
+  max-width: 100%;
+  min-width: 0;
+}
+.recurring-indent {
+  display: inline-block;
+  width: 32px;
+  flex: 0 0 32px;
+}
+.recurring-row.is-inactive td {
+  color: var(--tk-text-3);
+}
+.recurring-row.is-context td {
+  background: #fafbfd;
+}
+.work-shell .recurring-table td {
+  vertical-align: middle;
+}
+.task-trash-parent {
+  display: block;
+}
+/* Trash table (owner request 2026-11-24): fixed columns like the recurring list — a long title truncates with «…»
+   (full title in the tooltip) instead of widening the table and pushing «Відновити» out of view. */
+.work-shell .task-trash-table {
+  table-layout: fixed;
+  min-width: 680px;
+}
+.work-shell .task-trash-table .trash-col-by {
+  width: 18%;
+}
+.work-shell .task-trash-table .trash-col-when {
+  width: 168px;
+}
+.work-shell .task-trash-table .trash-col-left {
+  width: 150px;
+}
+.work-shell .task-trash-table .trash-col-actions {
+  width: 156px;
+}
+.work-shell .tk-table.task-trash-table th {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.work-shell .task-trash-title.tk-btn {
+  max-width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.work-shell .task-trash-title .task-tree-id {
+  flex: none;
+}
+.work-shell .task-trash-table td:first-child .task-trash-parent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-shell .task-trash-table td {
+  overflow-wrap: normal;
+}
+@media (max-width: 640px) {
+  .work-shell .recurring-table th:nth-child(3),
+  .work-shell .recurring-table td:nth-child(3),
+  .work-shell .recurring-table .recurring-col-assignee {
+    display: none;
+  }
+  .work-shell .recurring-table {
+    min-width: 640px;
+  }
+  .work-shell .recurring-table .recurring-col-rule {
+    width: 32%;
+  }
 }

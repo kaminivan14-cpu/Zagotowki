@@ -3,9 +3,11 @@ import { useLocale } from "../i18n/useLocale";
 import { useEffect, useRef, useState } from "react";
 import ModuleShell from "../orders/ModuleShell";
 import LoginScreen from "./LoginScreen";
+import InviteAcceptScreen from "./InviteAcceptScreen";
 import { initialPasswordRedirect, supabase } from "../supabase";
 import { invalidPasswordLink } from "./passwordRecovery";
 import { clearProductCatalog } from "../productCatalog";
+import { clearSessionListState, endsListSession } from "./listState";
 import { employeeContext, validEmployee } from "./session";
 import "./auth.css";
 
@@ -14,6 +16,10 @@ export default function AuthGate() {
   const [session, setSession] = useState(null);
   const [employee, setEmployee] = useState(null);
   const [loading, setLoading] = useState(true);
+  // РБ-028: invitation link (?invite=<token>) — read once; the token never leaves this screen and the Edge Function
+  const [inviteToken, setInviteToken] = useState(() =>
+    typeof location === "undefined" ? null : new URLSearchParams(location.search).get("invite"),
+  );
   const [error, setError] = useState("");
   const [passwordMode, setPasswordMode] = useState(
     initialPasswordRedirect.requested,
@@ -98,6 +104,9 @@ export default function AuthGate() {
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (event === "PASSWORD_RECOVERY") setPasswordMode(true);
       const changed = currentSession?.user?.id !== nextSession?.user?.id;
+      // РБ-017: «Показати закриті» ends with the login — sign-out from any module or another account in this tab
+      if (endsListSession(currentSession?.user?.id, nextSession?.user?.id))
+        clearSessionListState();
       ++generation.current;
       currentSession = nextSession;
       if (changed || !nextSession) {
@@ -139,6 +148,7 @@ export default function AuthGate() {
   }, []);
   const signOut = async () => {
     ++generation.current;
+    clearSessionListState();
     setEmployee(null);
     clearProductCatalog();
     setLoading(true);
@@ -173,6 +183,19 @@ export default function AuthGate() {
     setPasswordLinkError("");
     refresh.current();
   };
+  if (inviteToken)
+    return (
+      <InviteAcceptScreen
+        token={inviteToken}
+        onDone={() => {
+          const url = new URL(location.href);
+          url.searchParams.delete("invite");
+          history.replaceState(null, "", url);
+          setInviteToken(null);
+          refresh.current();
+        }}
+      />
+    );
   if (passwordMode)
     return (
       <LoginScreen

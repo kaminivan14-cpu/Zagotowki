@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { tr } from "../../i18n/runtime";
 import TasksIcon from "./ui/TasksIcon";
 import TasksDropdownMenu from "./ui/TasksDropdownMenu";
@@ -21,6 +21,8 @@ export default function TaskTreeTable({
   zone,
   onOpen,
   onDelete,
+  // РБ-020: whether the delete action is offered for a row (the server enforces the same rule).
+  canDelete = () => true,
   onQuickCreate,
   run,
   busy,
@@ -29,7 +31,23 @@ export default function TaskTreeTable({
   compact = false,
   canCreate,
 }) {
-  const [quick, setQuick] = useState(null);
+  const [quick, setQuick] = useState(null),
+    // Columns hidden by the responsive rules (category ≤1280px, priority ≤1100px) must not be spanned by the
+    // inline «add subtask» row: a colSpan over hidden columns adds a phantom column and the row overflows the table.
+    [quickSpan, setQuickSpan] = useState(8);
+  const tableRef = useRef(null);
+  useLayoutEffect(() => {
+    if (quick == null) return undefined;
+    const measure = () => {
+      const cells = tableRef.current?.tHead?.rows[0]?.cells;
+      if (!cells) return;
+      const visible = [...cells].filter((c) => getComputedStyle(c).display !== "none").length;
+      setQuickSpan(Math.max(1, visible - 1));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [quick]);
   const shown = visibleRows(rows, expanded);
   // Context ancestors (match=false) are shown for orientation only: they are never selected or bulk targets (plan §4.8).
   const selectable = shown.filter((t) => t.match !== false);
@@ -38,7 +56,7 @@ export default function TaskTreeTable({
     onSelectedChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   return (
     <div className={`tk-table-wrap task-tree-wrap ${compact ? "compact" : ""}`.trim()} role="region" aria-label={tr("Список завдань")} tabIndex={0}>
-      <table className="tk-table task-tree" role="treegrid" aria-label={tr("Список завдань")}>
+      <table ref={tableRef} className="tk-table task-tree" role="treegrid" aria-label={tr("Список завдань")}>
         {/* One column grid for headings and cells (widths in task-list.css). */}
         <colgroup>
           <col className="col-select" />
@@ -82,7 +100,7 @@ export default function TaskTreeTable({
             return (
               <Fragment key={t.id}>
                 <tr
-                  className={`task-tree-row depth-${Math.min(t.depth, 6)} ${t.match ? "" : "is-context"} ${t.status === "completed" ? "is-completed" : ""} ${selected.includes(t.id) ? "is-selected" : ""}`.trim()}
+                  className={`task-tree-row depth-${Math.min(t.depth, 6)} ${t.match ? "" : "is-context"} ${t.status === "completed" ? "is-completed" : ""} ${["completed", "cancelled"].includes(t.status) ? "is-closed" : ""} ${selected.includes(t.id) ? "is-selected" : ""}`.trim()}
                   aria-selected={selected.includes(t.id)}
                   role="row"
                   aria-level={t.depth + 1}
@@ -117,8 +135,20 @@ export default function TaskTreeTable({
                       )}
                       <button type="button" className="task-tree-open" onClick={() => onOpen(t)} title={t.title}>
                         <span className="task-tree-id">#{t.id}</span>
+                        {t.recurring_template_id && (
+                          // РБ-024: generated instance of a recurring template
+                          <span className="task-tree-recurring" title={tr("Екземпляр періодичного завдання")}>
+                            <TasksIcon name="repeat" size={13} />
+                            <span className="sr-only">{tr("Періодичне")}</span>
+                          </span>
+                        )}
                         <span className="task-tree-name">{t.title}</span>
                       </button>
+                      {t.source_metadata?.recurring?.group && !t.tree_parent_id && (
+                        <span className="task-tree-group" title={tr("Група періодичних завдань")}>
+                          ↑ {t.source_metadata.recurring.group.title}
+                        </span>
+                      )}
                       {!t.match && <span className="task-tree-context">{tr("контекст")}</span>}
                     </div>
                   </td>
@@ -158,7 +188,7 @@ export default function TaskTreeTable({
                         canCreate && t.status !== "completed" && t.status !== "cancelled"
                           ? { label: tr("Додати підзавдання"), icon: "subtask", onSelect: () => { onExpandedChange(new Set([...expanded, t.id])); setQuick(t.id); } }
                           : null,
-                        { label: tr("Видалити завдання"), icon: "trash", danger: true, onSelect: () => onDelete(t) },
+                        canDelete(t) ? { label: tr("Видалити завдання"), icon: "trash", danger: true, onSelect: () => onDelete(t) } : null,
                       ]}
                     />
                   </td>
@@ -166,7 +196,7 @@ export default function TaskTreeTable({
                 {quick === t.id && (
                   <tr className={`task-tree-row task-tree-quick depth-${Math.min(t.depth + 1, 6)}`}>
                     <td />
-                    <td colSpan={8}>
+                    <td colSpan={quickSpan}>
                       <div className="task-tree-title" style={{ "--depth": t.depth + 1 }}>
                         <QuickCreateInput
                           parentId={t.id}

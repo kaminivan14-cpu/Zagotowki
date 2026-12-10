@@ -6,7 +6,7 @@ test('positions save/read without role changes; v3 launch scope and immutable sn
  const db=await auditDatabase();t.after(()=>db.close())
  await db.exec(`UPDATE public."Employees" SET role='administrator',position='Chef' WHERE id=1;UPDATE public."Employees" SET position=' chef ' WHERE id=2;UPDATE public."Employees" SET position='Chef' WHERE id=3;SELECT setval('public."Employees_id_seq"',100);SET request.jwt.claim.sub='${uid(1)}';SET ROLE authenticated;`)
  const cmd=async(a,p)=>(await db.query('SELECT public.tasks_command($1,$2::jsonb,$3::uuid) v',[a,JSON.stringify(p),randomUUID()])).rows[0].v
- const e=await cmd('admin_employee_save',{name:'New employee',role:'specialist',position:'  Senior   CHEF ',active:true,location_id:1});let directory=(await db.query('SELECT public.tasks_admin_directory() v')).rows[0].v
+ const e=await cmd('admin_employee_save',{name:'New employee',role:'specialist',position:'  Senior   CHEF ',active:true,location_id:1,email:'new.employee@example.com'});let directory=(await db.query('SELECT public.tasks_admin_directory() v')).rows[0].v
  assert.equal(directory.employees.find(x=>x.id===e.id).position,'Senior CHEF');assert.equal(directory.employees.find(x=>x.id===e.id).role,'specialist')
  await cmd('admin_employee_save',{id:e.id,name:'New employee',role:'specialist',position:'Chef',active:true,location_id:1});directory=(await db.query('SELECT public.tasks_admin_directory() v')).rows[0].v;assert.equal(directory.employees.find(x=>x.id===e.id).position,'Chef')
  assert.deepEqual((await db.query('SELECT public.tasks_processes() v')).rows[0].v.positions,['Chef'])

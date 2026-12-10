@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import { useEffect, useState } from "react";
 import { read } from "../client";
 import {
@@ -15,12 +16,12 @@ const explanation =
   "Системна роль визначає дозволи в застосунку. Виробнича роль визначає функцію працівника і сама по собі не надає системних дозволів.";
 const status = (e) =>
   e.archived
-    ? "Архівний"
+    ? tr("Архівний")
     : !e.active
-      ? "Неактивний"
+      ? tr("Неактивний")
       : !e.linked
-        ? "Без облікового запису"
-        : "Активний";
+        ? tr("Без облікового запису")
+        : tr("Активний");
 function Modules({ capabilities, compact = false }) {
   return (
     <ul className="access-modules">
@@ -31,10 +32,10 @@ function Modules({ capabilities, compact = false }) {
             <span
               aria-label={
                 m.allowed === null
-                  ? "Невідомо"
+                  ? tr("Невідомо")
                   : m.allowed
-                    ? "Доступно"
-                    : "Недоступно"
+                    ? tr("Доступно")
+                    : tr("Недоступно")
               }
             >
               {m.allowed === null ? "?" : m.allowed ? "✓" : "✕"}
@@ -47,8 +48,8 @@ function Modules({ capabilities, compact = false }) {
 }
 function Permissions({ capabilities }) {
   if (!Array.isArray(capabilities))
-    return <p role="alert">Не вдалося завантажити дозволи</p>;
-  if (!capabilities.length) return <p>Немає ефективних дозволів</p>;
+    return <p role="alert">{tr("Не вдалося завантажити дозволи")}</p>;
+  if (!capabilities.length) return <p>{tr("Немає ефективних дозволів")}</p>;
   const groups = capabilities.reduce((groups, code) => {
     (groups[capabilityGroup(code)] ??= []).push(code);
     return groups;
@@ -62,7 +63,7 @@ function Permissions({ capabilities }) {
             {codes.map((code) => (
               <li key={code}>
                 {code === "organization.manage"
-                  ? "Керування структурою організації"
+                  ? tr("Керування структурою організації")
                   : capabilityName(code)}
                 <small>{code}</small>
               </li>
@@ -106,7 +107,7 @@ export default function AccessScreen({ directory, revision }) {
     departments = data?.departments || directory.departments,
     locations = data?.locations || directory.locations;
   const lookup = (list, id) =>
-      list.find((x) => x.id === id)?.name || "Не призначено",
+      list.find((x) => x.id === id)?.name || tr("Не призначено"),
     person = (id) => lookup(employees, id);
   const roles =
     data?.roles ||
@@ -137,47 +138,47 @@ export default function AccessScreen({ directory, revision }) {
     (data?.scope_grants || []).filter((g) => g.grantee_employee_id === e.id);
   const scopeLabel = (g) =>
     g.scope_type === "department"
-      ? `Відділ: ${lookup(departments, g.department_id)}`
+      ? tr("Відділ: {name}", { name: lookup(departments, g.department_id) })
       : g.scope_type === "location"
-        ? `Локація: ${lookup(locations, g.location_id)}`
+        ? tr("Локація: {name}", { name: lookup(locations, g.location_id) })
         : g.scope_type === "hierarchy"
-          ? `Працівник і підлеглі: ${person(g.employee_id)}`
-          : `Працівник: ${person(g.employee_id)}`;
+          ? tr("Працівник і підлеглі: {name}", { name: person(g.employee_id) })
+          : tr("Працівник: {name}", { name: person(g.employee_id) });
   const summary = (e) =>
     failed || !data
-      ? "Область не перевірена"
+      ? tr("Область не перевірена")
       : e.capabilities?.includes("tasks.admin")
-        ? "Адміністрування роботи"
+        ? tr("Адміністрування роботи")
         : e.hierarchy_ids?.length
-          ? `Підлеглі: ${e.hierarchy_ids.length}`
+          ? tr("Підлеглі: {n}", { n: e.hierarchy_ids.length })
           : scopes(e).length
-            ? `Явні області: ${scopes(e).length}`
-            : "Власні дані; дії за дозволами";
+            ? tr("Явні області: {n}", { n: scopes(e).length })
+            : tr("Власні дані; дії за дозволами");
   return (
     <section className="access-screen">
-      <p className="access-explanation">{explanation}</p>
-      <nav aria-label="Перегляд доступів">
+      <p className="access-explanation">{tr(explanation)}</p>
+      <nav aria-label={tr("Перегляд доступів")}>
         <TasksButton
           type="submit"
           aria-pressed={tab === "roles"}
           onClick={() => setTab("roles")}
         >
-          Ролі
+          {tr("Ролі")}
         </TasksButton>
         <TasksButton
           type="submit"
           aria-pressed={tab === "employees"}
           onClick={() => setTab("employees")}
         >
-          Працівники
+          {tr("Працівники")}
         </TasksButton>
       </nav>
-      {loading && <p role="status">Завантаження дозволів…</p>}
+      {loading && <p role="status">{tr("Завантаження дозволів…")}</p>}
       {failed && (
         <div role="alert">
-          Не вдалося завантажити дозволи{" "}
+          {tr("Не вдалося завантажити дозволи")}{" "}
           <TasksButton type="submit" onClick={() => setRetry((x) => x + 1)}>
-            Повторити
+            {tr("Повторити")}
           </TasksButton>
         </div>
       )}
@@ -189,16 +190,16 @@ export default function AccessScreen({ directory, revision }) {
               <article className="access-role" key={r.role}>
                 <h3>{roleName(r.role)}</h3>
                 <span className="access-badge">
-                  Користувачів: {r.user_count}
+                  {tr("Користувачів: {n}", { n: r.user_count })}
                 </span>
                 <p>{roleSummary(permissions)}</p>
                 <Modules compact capabilities={permissions} />
                 <TasksButton
                   type="submit"
                   onClick={() => setDetail({ role: r.role })}
-                  aria-label={`Переглянути дозволи: ${roleName(r.role)}`}
+                  aria-label={tr("Переглянути дозволи: {name}", { name: roleName(r.role) })}
                 >
-                  Переглянути дозволи
+                  {tr("Переглянути дозволи")}
                 </TasksButton>
               </article>
             );
@@ -207,7 +208,7 @@ export default function AccessScreen({ directory, revision }) {
       ) : (
         <>
           <label>
-            Пошук працівника
+            {tr("Пошук працівника")}
             <input
               type="search"
               value={search}
@@ -227,7 +228,7 @@ export default function AccessScreen({ directory, revision }) {
                     "Статус",
                     "Дія",
                   ].map((s) => (
-                    <th key={s}>{s}</th>
+                    <th key={s}>{tr(s)}</th>
                   ))}
                 </tr>
               </thead>
@@ -254,10 +255,10 @@ export default function AccessScreen({ directory, revision }) {
                       <td>
                         <TasksButton
                           type="submit"
-                          aria-label={`Переглянути: ${e.name}`}
+                          aria-label={tr("Переглянути: {name}", { name: e.name })}
                           onClick={() => setDetail({ id: e.id })}
                         >
-                          Переглянути
+                          {tr("Переглянути")}
                         </TasksButton>
                       </td>
                     </tr>
@@ -272,39 +273,39 @@ export default function AccessScreen({ directory, revision }) {
           title={
             selectedRole
               ? roleName(selectedRole.role)
-              : selectedEmployee?.name || "Доступи"
+              : selectedEmployee?.name || tr("Доступи")
           }
           onClose={() => setDetail(null)}
         >
           {failed && (
             <div role="alert">
-              Не вдалося завантажити дозволи{" "}
+              {tr("Не вдалося завантажити дозволи")}{" "}
               <TasksButton type="submit" onClick={() => setRetry((x) => x + 1)}>
-                Повторити
+                {tr("Повторити")}
               </TasksButton>
             </div>
           )}
           {selectedEmployee && (
             <>
-              <p>Системна роль: {roleName(selectedEmployee.role)}</p>
+              <p>{tr("Системна роль")}: {roleName(selectedEmployee.role)}</p>
               <p>
-                Виробнича роль:{" "}
+                {tr("Виробнича роль:")}{" "}
                 {productionRoles[selectedEmployee.production_role] ||
-                  "Не призначено"}
+                  tr("Не призначено")}
               </p>
               <p>
-                Відділ: {lookup(departments, selectedEmployee.department_id)} ·{" "}
+                {tr("Відділ")}: {lookup(departments, selectedEmployee.department_id)} ·{" "}
                 {status(selectedEmployee)}
               </p>
             </>
           )}
-          <h3>Модулі</h3>
+          <h3>{tr("Модулі")}</h3>
           <Modules capabilities={caps} />
-          <h3>Дозволи</h3>
+          <h3>{tr("Дозволи")}</h3>
           <Permissions capabilities={caps} />
           {selectedRole && (
             <>
-              <h3>Користувачі з цією роллю</h3>
+              <h3>{tr("Користувачі з цією роллю")}</h3>
               <ul className="access-users">
                 {employees
                   .filter((e) => e.role === selectedRole.role)
@@ -322,33 +323,32 @@ export default function AccessScreen({ directory, revision }) {
                         type="submit"
                         onClick={() => setDetail({ id: e.id })}
                       >
-                        Переглянути
+                        {tr("Переглянути")}
                       </TasksButton>
                     </li>
                   ))}
               </ul>
               {!selectedRole.user_count && (
-                <p>Користувачів із цією роллю ще немає</p>
+                <p>{tr("Користувачів із цією роллю ще немає")}</p>
               )}
             </>
           )}
           {selectedEmployee && (
             <>
-              <h3>Область доступу</h3>
+              <h3>{tr("Область доступу")}</h3>
               {failed || !data ? (
-                <p>Область не перевірена</p>
+                <p>{tr("Область не перевірена")}</p>
               ) : (
                 <>
-                  <p>Керівник: {person(selectedEmployee.manager_id)}</p>
+                  <p>{tr("Керівник")}: {person(selectedEmployee.manager_id)}</p>
                   <p>
-                    Локація працівника:{" "}
+                    {tr("Локація працівника:")}{" "}
                     {lookup(locations, selectedEmployee.location_id)}
                   </p>
                   <p>
-                    Можливість дії додатково перевіряється backend для
-                    конкретного об’єкта.
+                    {tr("Можливість дії додатково перевіряється backend для конкретного об’єкта.")}
                   </p>
-                  <h4>Підлеглі за структурою</h4>
+                  <h4>{tr("Підлеглі за структурою")}</h4>
                   {selectedEmployee.hierarchy_ids?.length ? (
                     <ul>
                       {selectedEmployee.hierarchy_ids.map((id) => (
@@ -356,21 +356,21 @@ export default function AccessScreen({ directory, revision }) {
                       ))}
                     </ul>
                   ) : (
-                    <p>Підлеглих немає</p>
+                    <p>{tr("Підлеглих немає")}</p>
                   )}
-                  <h4>Явні області та винятки</h4>
+                  <h4>{tr("Явні області та винятки")}</h4>
                   {scopes(selectedEmployee).length ? (
                     <ul>
                       {scopes(selectedEmployee).map((g) => (
                         <li key={g.id}>
                           {capabilityName(g.permission)} · {scopeLabel(g)}
                           {!caps?.includes(g.permission) &&
-                            " · дозвіл неактивний для цього працівника"}
+                            ` · ${tr("дозвіл неактивний для цього працівника")}`}
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p>Явних винятків немає</p>
+                    <p>{tr("Явних винятків немає")}</p>
                   )}
                 </>
               )}

@@ -1,44 +1,36 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { emailRoles, emailAccessLabels } from "./loginRoles";
 import { invitationFailure } from "./inviteResult";
 import Dialog from "../tasks/components/Dialog";
+import { tr } from "../i18n/runtime";
+import { useLocale } from "../i18n/useLocale";
 
-export default function EmailInvite({ employee, revision }) {
-  const [access, setAccess] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [lookupFailed, setLookupFailed] = useState(false);
+// Legacy e-mail invitation (auth_email_access + invite-employee). The access row comes from the screen's single
+// loadEmployeeAccess() lookup (src/auth/accessSource.js) — this component no longer queries per employee card.
+// lookup: "loading" | "loaded" | "failed"; onChanged() asks the screen to reload the lookup after an invitation.
+export default function EmailInvite({
+  employee,
+  access: loaded,
+  lookup = "loaded",
+  onChanged,
+}) {
+  // an invitation confirmed by invite-employee in this view; it survives a failed or not-yet-updated refresh
+  const [confirmed, setConfirmed] = useState(null);
   const [opened, setOpened] = useState(false);
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [refresh, setRefresh] = useState(0);
   const pending = useRef(false);
+  useLocale();
   const eligible = emailRoles.includes(employee.role);
-  useEffect(() => {
-    if (!eligible) return;
-    let live = true;
-    supabase
-      .rpc("auth_email_access")
-      .then(({ data, error }) => {
-        if (!live) return;
-        const row =
-          !error && Array.isArray(data)
-            ? data.find((item) => item.employee_id === employee.id)
-            : null;
-        if (row) setAccess(row);
-        setLookupFailed(!row);
-      })
-      .catch(() => {
-        if (live) setLookupFailed(true);
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
-    return () => {
-      live = false;
-    };
-  }, [employee.id, employee.role, eligible, revision, refresh]);
+  const access =
+    confirmed &&
+    (!loaded || lookup === "failed" || loaded.access_state === "none")
+      ? confirmed
+      : (loaded ?? confirmed);
+  const loading = lookup === "loading" && !access;
+  const lookupFailed = lookup === "failed";
   if (!eligible) return null;
   // The backend remains the permission/identity/idempotency gate. A failed read
   // must not hide the form, or erase a previously confirmed invitation.
@@ -51,12 +43,12 @@ export default function EmailInvite({ employee, revision }) {
     <div className="email-access">
       <small>
         {access
-          ? emailAccessLabels[access.access_state]
+          ? tr(emailAccessLabels[access.access_state] || access.access_state)
           : loading
-            ? "Перевірка доступу…"
-            : "Не вдалося перевірити доступ"}
+            ? tr("Перевірка доступу…")
+            : tr("Не вдалося перевірити доступ")}
       </small>
-      {lookupFailed && access && <small>Не вдалося оновити стан доступу</small>}
+      {lookupFailed && access && <small>{tr("Не вдалося оновити стан доступу")}</small>}
       {canInvite && (
         <button
           type="button"
@@ -66,13 +58,13 @@ export default function EmailInvite({ employee, revision }) {
             setOpened(true);
           }}
         >
-          Запросити
+          {tr("Запросити")}
         </button>
       )}
       {message && <p role="status">{message}</p>}
       {opened && (
         <Dialog
-          title={`Запросити: ${employee.name}`}
+          title={tr("Запросити: {name}", { name: employee.name })}
           busy={busy}
           onClose={() => setOpened(false)}
         >
@@ -91,23 +83,23 @@ export default function EmailInvite({ employee, revision }) {
                 const failure = await invitationFailure(response);
                 if (failure) setMessage(failure.message);
                 else {
-                  setAccess({
+                  setConfirmed({
                     employee_id: employee.id,
                     access_state: "invited",
                     can_invite: false,
                   });
-                  setMessage("Запрошення надіслано");
+                  setMessage(tr("Запрошення надіслано"));
                   setOpened(false);
                   setEmail("");
                 }
               } catch {
                 setMessage(
-                  "Не вдалося підтвердити запрошення. Перевірте стан доступу перед повторенням.",
+                  tr("Не вдалося підтвердити запрошення. Перевірте стан доступу перед повторенням."),
                 );
               } finally {
                 pending.current = false;
                 setBusy(false);
-                setRefresh((value) => value + 1);
+                onChanged?.();
               }
             }}
           >
@@ -124,14 +116,14 @@ export default function EmailInvite({ employee, revision }) {
                 onChange={(event) => setEmail(event.target.value)}
               />
             </label>
-            <p>Перевірте адресу: її власник отримає доступ як цей працівник.</p>
-            <button disabled={busy || !canInvite}>Надіслати запрошення</button>
+            <p>{tr("Перевірте адресу: її власник отримає доступ як цей працівник.")}</p>
+            <button disabled={busy || !canInvite}>{tr("Надіслати запрошення")}</button>
             <button
               type="button"
               disabled={busy}
               onClick={() => setOpened(false)}
             >
-              Скасувати
+              {tr("Скасувати")}
             </button>
             {message && <p role="alert">{message}</p>}
           </form>

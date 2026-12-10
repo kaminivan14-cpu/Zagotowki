@@ -40,6 +40,8 @@ for(const role of ['administrator','manager','su-chef','shift-manager','sushi-ma
 })
 for(const role of ['administrator','manager'])test(`Production admin capability ${role}`,async({page})=>{
  await setup(page,role,'uk');await page.goto('/');await page.getByRole('button',{name:/Робота|Praca/}).click()
+ // Since PR #17 the admin panel is an entry of the account menu («Обліковий запис»), not a top-level button.
+ await page.getByRole('button',{name:'Обліковий запис',exact:true}).click()
  if(role==='administrator'){
   await page.getByRole('button',{name:'Адмін панель',exact:true}).click()
   await page.getByRole('button',{name:'Процеси',exact:true}).click();await expect(page.getByRole('button',{name:'Шаблони процесів',exact:true})).toBeVisible()

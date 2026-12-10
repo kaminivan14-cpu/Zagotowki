@@ -43,7 +43,8 @@ function Thumbnail({ objectKey }) {
   }, [objectKey]);
   return url ? <img src={url} alt="" className="task-attachment-thumb" /> : <TasksIcon name="image" size={22} />;
 }
-export default function TaskAttachments({ task, attachments, canAttach, run, busy, zone }) {
+// `registerFile` / `removeFile` (optional) let a recurring template reuse this component (D-63); a task uses the defaults.
+export default function TaskAttachments({ task, attachments, canAttach, run, busy, zone, registerFile, removeFile }) {
   const input = useRef(null);
   const [queue, setQueue] = useState([]),
     [removing, setRemoving] = useState(null),
@@ -81,7 +82,7 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
     window.open(signed.signedUrl, "_blank", "noopener,noreferrer");
   }
   async function register(item) {
-    const saved = await run("file_register", item.payload);
+    const saved = registerFile ? await registerFile(item.payload) : await run("file_register", item.payload);
     if (saved) setQueue((q) => q.filter((x) => x.key !== item.key));
     else setQueue((q) => q.map((x) => (x.key === item.key ? { ...x, state: "failed" } : x)));
   }
@@ -101,7 +102,7 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
         const objectKey = `${user.id}/${key}`;
         const { error: uploadError } = await supabase.storage.from("tasks-private").upload(objectKey, file, { upsert: false });
         if (uploadError) throw uploadError;
-        const payload = { id: key, object_key: objectKey, name: file.name, mime: file.type || "application/octet-stream", size_bytes: file.size, task_id: task.id };
+        const payload = { id: key, object_key: objectKey, name: file.name, mime: file.type || "application/octet-stream", size_bytes: file.size, ...(registerFile ? {} : { task_id: task.id }) };
         const item = { key, name: file.name, state: "registering", payload };
         setQueue((q) => q.map((x) => (x.key === key ? item : x)));
         await register(item);
@@ -208,7 +209,7 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
           busy={busy}
           onCancel={() => setRemoving(null)}
           onConfirm={async () => {
-            const ok = await run("attachment_remove", { task_id: task.id, version: task.version, file_id: removing.id });
+            const ok = removeFile ? await removeFile(removing) : await run("attachment_remove", { task_id: task.id, version: task.version, file_id: removing.id });
             if (ok) setRemoving(null);
           }}
         />

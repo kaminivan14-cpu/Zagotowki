@@ -221,3 +221,23 @@ pracowników oraz realny test sesji i izolacji lokali. Szczegóły i bramki bezp
   build OK, browser 237 passed / 6 skipped / 1 pre-existing failure (D-31). UAT migration and hosted acceptance NOT run
   (blocked; rollout §6, §8). The configured Supabase project (PROD ref) holds test data per the operator.
 
+
+## 18. Plan 2 (task2.md РБ-015 … РБ-029) — checkpoint 2026-11-20
+
+- Branch `feature/TASK2-claude-implementation`, working tree only (owner commits). No database change on TEST or PROD.
+- Supabase MCP (`.mcp.json` → TEST `meuzkduxttjcuiynsnaa`) not authenticated in the agent session; no TEST credentials →
+  backup and TEST acceptance **blocked** (D-57). Production: **NOT EXECUTED — PRODUCTION NOT AUTHORIZED**.
+- Migrations `202611190001` (stage 1: checklist, comments, Backlog, Show closed, multi-select, counters), `…0002` (trash,
+  cascade, purge), `…0003` (recurring templates + generation), `…0004` (legacy recurrence inventory/migration helpers),
+  `…0005` (switch legacy recurrence off — only after the owner-approved data migration), `…0006` (employee e-mail,
+  72 h invitations, deactivation), `…0007` (template attachments). Rollbacks + README: `supabase/rollback/plan2/`.
+- Edge Functions: `tasks-maintenance` (purge + generation, daily schedule), `employee-access` (invite/accept/ban).
+- Docs: `docs/implementation/plan2-audit-matrix.md`, `plan2-test-acceptance.md`, `plan2-production-readiness.md`;
+  decisions D-57…D-63 in `docs/work-module-decisions.md`.
+- Next owner steps: authorize MCP or give TEST credentials → `scripts/plan2-test-backup.mjs` → run
+  `supabase/upgrades/uat/plan2_stage0_inventory.sql` (legacy recurrence + employee quality for review) → apply
+  migrations 001–004, 006, 007 on TEST → review legacy dry run → execute → 005 → deploy Edge Functions + SMTP + schedule.
+- 2026-11-20: Supabase MCP connected; TEST verified (`get_project_url` = meuzkduxttjcuiynsnaa, PostgreSQL 17.6). TEST lacks
+  202610070001 and 202610100001/2. **Backup/restore/rollback manual: `docs/operations/TEST_DATABASE_BACKUP_AND_ROLLBACK.md`**;
+  progress: `docs/implementation/plan2-execution-log.md`. TEST still unchanged: a full backup needs the TEST DB password
+  and service-role key (not available to the agent).

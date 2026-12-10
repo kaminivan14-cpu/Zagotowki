@@ -17,6 +17,7 @@ export default function SubtasksSection({ task, items: children = [], hidden = 0
   const finished = ["completed", "cancelled"].includes(task.status) || task.deleted_at;
   return (
     <div className="task-subtasks">
+      {(progress?.total > 0 || completed.length > 0) && (
       <div className="task-subtasks-head">
         <TasksProgressBar progress={progress} label={tr("Прогрес підзавдань")} />
         {completed.length > 0 && (
@@ -25,6 +26,7 @@ export default function SubtasksSection({ task, items: children = [], hidden = 0
           </TasksButton>
         )}
       </div>
+      )}
       {!shown.length && !adding && (
         <p className="tk-muted">{children.length ? tr("Усі підзавдання завершено.") : tr("Підзавдань поки немає.")}</p>
       )}

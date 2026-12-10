@@ -109,13 +109,25 @@ body.work-module-active > #root > .language-switcher {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
 }
 .work-header .tk-language {
   padding: 0;
-  gap: 6px;
-  margin-right: 6px;
+  gap: 8px;
+  margin-right: 4px;
+}
+/* Thin separator between the module actions and the account menu. */
+.work-header-divider {
+  width: 1px;
+  height: 24px;
+  margin-inline: 2px;
+  background: var(--tk-border);
+  flex: none;
+}
+.work-shell .work-header-actions > .tk-btn,
+.work-shell .work-header-actions .tk-popover > .tk-btn {
+  min-height: 36px;
 }
 .work-header .tk-language-label {
   font-size: 12px;
@@ -126,7 +138,7 @@ body.work-module-active > #root > .language-switcher {
   padding: 3px 8px;
   border: 1px solid var(--tk-border-strong);
   border-radius: var(--tk-radius-sm);
-  background: var(--tk-surface);
+  background-color: var(--tk-surface);
   color: var(--tk-text);
   font: inherit;
   font-size: 13px;
@@ -265,8 +277,14 @@ body.work-module-active > #root > .language-switcher {
 .work-shell .work-main .task-admin > h2 {
   margin-top: 0;
 }
-.work-shell .work-loading {
+/* Module loading (no context yet): the element is the shell itself (`work-shell work-loading`), so the
+   selector must be compound — a descendant selector never matched and the card fell into the grid's
+   top-left header cell. The card is centred in the viewport and keeps its size between states. */
+.work-shell.work-loading {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: none;
   place-items: center;
   min-height: 100svh;
   gap: 12px;
@@ -275,11 +293,27 @@ body.work-module-active > #root > .language-switcher {
 .work-shell .work-loading-card {
   width: min(420px, 100%);
   display: grid;
-  gap: 12px;
-  padding: 24px;
+  justify-items: center;
+  gap: 16px;
+  padding: 28px 24px;
   background: var(--tk-surface);
   border: 1px solid var(--tk-border);
   border-radius: 14px;
+  box-shadow: var(--tk-shadow);
+  text-align: center;
+}
+.work-shell .work-loading-card .tk-state {
+  justify-content: center;
+  align-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.work-shell .work-loading-card .tk-state p {
+  margin: 0;
+}
+.work-shell .work-loading-card .tk-row {
+  justify-content: center;
 }
 @media (max-width: 900px) {
   .work-shell {
@@ -305,7 +339,10 @@ body.work-module-active > #root > .language-switcher {
     display: none;
   }
   .work-header-actions {
-    gap: 0;
+    gap: 2px;
+  }
+  .work-header-divider {
+    display: none;
   }
   .work-shell .work-account {
     padding-inline: 2px;
@@ -382,16 +419,10 @@ body.work-module-active > #root > .language-switcher {
 .work-shell .process-workspace .process-list td {
   padding-inline: 6px;
 }
-.work-shell .process-row-actions button {
-  padding-inline: 8px;
-}
 /* Narrow screens scroll the table anyway; only wide screens trade column width for a non-scrolling table. */
 @media (min-width: 1100px) {
-  .work-shell .process-row-actions {
-    min-width: 140px;
-  }
   .work-shell .process-workspace .process-list[data-view="templates"] td:nth-child(6) {
-    min-width: 140px;
+    min-width: 100px;
   }
 }
 /* Language control and the visible «Модулі» (back to modules) action in the Tasks header. */
@@ -480,4 +511,10 @@ body.work-module-active > #root > .language-switcher {
     padding-inline: 2px;
     font-size: 10.5px;
   }
+}
+/* Account menu: the entry of the screen that is open (Адмін панель) is marked. */
+.work-shell .work-account-panel .tk-menu-item.is-current {
+  background: var(--tk-primary-soft);
+  color: var(--tk-primary);
+  font-weight: 600;
 }

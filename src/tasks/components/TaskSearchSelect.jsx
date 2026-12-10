@@ -1,20 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { tr } from "../../i18n/runtime";
 import { read, errorText } from "../client";
 // TODO: TasksIcon no longer needed here — the search icon comes from TasksSearchInput.
 // import TasksIcon from "./ui/TasksIcon";
 import TasksSearchInput from "./ui/TasksSearchInput";
-import TasksButton from "./ui/TasksButton";
+import useTasksDismissable from "./ui/useTasksDismissable";
 import { StatusBadge } from "./TaskBadges";
 // Server-side task search used for the parent field (РБ-008) and dependencies. Excludes the current
 // task and its descendants on the server (tasks_parent_candidates); never loads the whole task tree.
+// The results float under the field with the field's width (never widening the form); long titles are truncated
+// with an ellipsis. Outside click or Escape closes the list (shared dismiss hook, like menus and popovers).
 export default function TaskSearchSelect({ excludeTaskId = null, exclude = [], onSelect, placeholder, autoFocus = false, disabled = false }) {
   const [query, setQuery] = useState(""),
     [results, setResults] = useState([]),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     [open, setOpen] = useState(false);
-  const generation = useRef(0);
+  const generation = useRef(0),
+    listId = useId();
+  const close = useCallback(() => setOpen(false), []);
+  const ref = useTasksDismissable(open, close),
+    listRef = useRef(null);
+  // Keep the opened list in view inside a scrolling dialog body (it may open near the sticky footer).
+  useEffect(() => {
+    if (open) listRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, results.length]);
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -42,7 +52,7 @@ export default function TaskSearchSelect({ excludeTaskId = null, exclude = [], o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, open, excludeTaskId, exclude.join(",")]);
   return (
-    <div className="task-search-select tk-form">
+    <div ref={ref} className="task-search-select tk-form" data-open={open ? "" : undefined}>
       <TasksSearchInput
         label={tr("Пошук завдань")}
         aria-label={tr("Пошук завдань")}
@@ -50,6 +60,7 @@ export default function TaskSearchSelect({ excludeTaskId = null, exclude = [], o
         disabled={disabled}
         placeholder={placeholder || tr("Пошук завдань...")}
         value={query}
+        aria-controls={open ? listId : undefined}
         onFocus={() => setOpen(true)}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -57,7 +68,7 @@ export default function TaskSearchSelect({ excludeTaskId = null, exclude = [], o
         }}
       />
       {open && (
-        <div className="task-search-results" role="listbox" aria-label={tr("Результати пошуку")}>
+        <div ref={listRef} id={listId} className="task-search-results" role="listbox" aria-label={tr("Результати пошуку")}>
           {error ? (
             <p className="tk-inline-error">{error}</p>
           ) : loading && !results.length ? (
@@ -79,15 +90,18 @@ export default function TaskSearchSelect({ excludeTaskId = null, exclude = [], o
                 }}
               >
                 <span className="task-tree-id">#{t.id}</span>
-                <span className="tk-truncate">{t.title}</span>
+                <span className="task-search-title" title={t.title}>
+                  {t.title}
+                </span>
                 <StatusBadge status={t.status} />
-                {t.assignee && <small className="tk-muted">{t.assignee}</small>}
+                {t.assignee && (
+                  <small className="tk-muted task-search-assignee" title={t.assignee}>
+                    {t.assignee}
+                  </small>
+                )}
               </button>
             ))
           )}
-          <TasksButton size="sm" variant="ghost" onClick={() => setOpen(false)}>
-            {tr("Закрити")}
-          </TasksButton>
         </div>
       )}
     </div>

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import {
   categoryName,
   duration,
@@ -63,7 +64,7 @@ export default function PlanningTaskRow({
       </TasksBadge>
       {unplanned && (
         <TasksButton type="submit" onClick={() => onDetails(task)}>
-          Запланувати
+          {tr("Запланувати")}
         </TasksButton>
       )}
     </article>

@@ -117,8 +117,8 @@ export default function ProcessDiagram({
           edges.some(
             (e) => e.from === (connecting || active?.from) && e.to === key,
           )
-            ? "Такий зв’язок уже існує."
-            : "Залежності не можуть утворювати коло.",
+            ? tr("Такий зв’язок уже існує.")
+            : tr("Залежності не можуть утворювати коло."),
         ),
       );
       return;
@@ -333,12 +333,20 @@ export default function ProcessDiagram({
         ref={scroll}
         className={`process-graph-scroll ${pan ? "is-pan" : ""}`}
         onClick={(e) => {
+          // The click that ends a drag: Safari 18 sends it to the common ancestor of the press and the release
+          // (Chromium: to the element that captured the pointer), so it reached this background handler, cancelled
+          // the selection and the next Escape closed the whole wizard (owner report 2026-11-30).
+          if (suppressClick.current) {
+            suppressClick.current = false;
+            return;
+          }
           if (
             !e.target.closest("button,[data-task-key],.process-connector-hit")
           )
             cancel();
         }}
         onPointerDown={(e) => {
+          suppressClick.current = false; // a new press: a drag that ended without a click leaves no stale flag
           if (!pan) return;
           drag.current = {
             x: e.clientX,
@@ -526,7 +534,9 @@ export default function ProcessDiagram({
                   }}
                   onPointerUp={(e) => {
                     e.stopPropagation();
-                    if (connecting) finish(candidate(e.clientX, e.clientY));
+                    if (!connecting) return;
+                    suppressClick.current = true;
+                    finish(candidate(e.clientX, e.clientY));
                   }}
                   onPointerCancel={cancel}
                   onKeyDown={(e) => {
@@ -568,7 +578,9 @@ export default function ProcessDiagram({
                 }}
                 onPointerUp={(e) => {
                   e.stopPropagation();
-                  if (rewiring) finish(candidate(e.clientX, e.clientY));
+                  if (!rewiring) return;
+                  suppressClick.current = true;
+                  finish(candidate(e.clientX, e.clientY));
                 }}
                 onPointerCancel={() => {
                   setRewiring(false);

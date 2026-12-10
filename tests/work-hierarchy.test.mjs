@@ -68,7 +68,7 @@ test('completed tasks leave active lists, filters keep the minimal ancestor chai
  r=await list({view:'all',search:'needle'});assert.deepEqual(titles(r),['Project','Beta','Needle task']);assert.deepEqual(r.items.map(t=>t.match),[false,false,true]);assert.equal(r.matching,1);assert.equal(r.items[0].tree_parent_id,null);assert.equal(r.items[2].tree_parent_id,c2.id)
  r=await list({view:'all',search:'#'+n.id});assert.equal(r.items.at(-1).id,n.id)
  assert.deepEqual((await list({view:'all'})).counts,{all:4,active:3,completed:1,overdue:0})
- await assert.rejects(cmd('delete',{task_id:p.id,version:(await details(p.id)).task.version}),/TASK_HAS_SUBTASKS/)
+ // РБ-020 supersedes D-1: a parent is no longer refused (it would delete its subtree; see tests/plan2-trash.test.mjs)
  const deleted=await cmd('delete',{task_id:n.id,version:n.version})
  assert.ok(deleted.deleted_at);assert.equal(deleted.status,'cancelled')
  assert.deepEqual(titles(await list({view:'all'})),['Project','Beta'])

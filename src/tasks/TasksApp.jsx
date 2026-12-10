@@ -14,6 +14,8 @@ import PlanningScreen from "./screens/PlanningScreen";
 // import ScheduleScreen from "./screens/ScheduleScreen";
 import AdminScreen from "./admin/AdminScreen";
 import ProcessesScreen from "./screens/ProcessesScreen";
+import TrashScreen from "./screens/TrashScreen";
+import RecurringScreen from "./screens/RecurringScreen";
 import { ResultInbox } from "./admin/TaskResult";
 import "./admin/admin.css";
 import TaskCreateDialog from "./components/TaskCreateDialog";
@@ -23,6 +25,9 @@ import WorkHeader from "./shell/WorkHeader";
 import WorkSidebar from "./shell/WorkSidebar";
 import { resolveScreen } from "./shell/navigation";
 import { taskIdFromSearch, writeTaskLink } from "./taskLink";
+import { clearSessionListState } from "./taskFilters";
+import { supabase } from "../supabase";
+import TasksSelectEnhancer from "./components/ui/TasksSelectEnhancer";
 import TasksButton from "./components/ui/TasksButton";
 import TasksStateMessage from "./components/ui/TasksStateMessage";
 import "./tasks.css";
@@ -30,8 +35,19 @@ import "./tasks.css";
 // import "../ui/ui.css";
 import "./components/ui/tasks-ui.css";
 import "./shell/shell.css";
-export default function TasksApp({ employee, onSignOut, onModules }) {
+export default function TasksApp({ employee, onSignOut: signOutApp, onModules }) {
   useLocale();
+  // РБ-017: «Показати закриті» resets on the next login, whichever way this session ends.
+  const onSignOut = useCallback(() => {
+    clearSessionListState();
+    signOutApp?.();
+  }, [signOutApp]);
+  useEffect(() => {
+    const sub = supabase?.auth?.onAuthStateChange?.((event) => {
+      if (event === "SIGNED_OUT") clearSessionListState();
+    });
+    return () => sub?.data?.subscription?.unsubscribe?.();
+  }, []);
   const [context, setContext] = useState(null),
     [people, setPeople] = useState([]),
     [state, setState] = useState(null),
@@ -42,6 +58,9 @@ export default function TasksApp({ employee, onSignOut, onModules }) {
     [unreadStale, setUnreadStale] = useState(false),
     [screen, setScreen] = useState("work"),
     [creating, setCreating] = useState(false),
+    // РБ-023 / РБ-027: the open recurring template and a process draft handed over from the create dialog
+    [recurringOpen, setRecurringOpen] = useState(null),
+    [processDraft, setProcessDraft] = useState(null),
     // A `?task=<id>` link opens that task directly; tasks_details still enforces read access.
     [detail, setDetail] = useState(() => {
       const id =
@@ -170,6 +189,9 @@ export default function TasksApp({ employee, onSignOut, onModules }) {
     );
   const capabilities = context.capabilities || [];
   const current = resolveScreen(screen, capabilities);
+  // РБ-027: «Створити» preselects the type of the section it was pressed in.
+  const createHere = () =>
+    setCreating({ type: current === "recurring" ? "recurring" : current === "processes" ? "process" : "ordinary" });
   const canCreate =
     capabilities.includes("tasks.create.self") ||
     capabilities.includes("tasks.assign");
@@ -185,7 +207,7 @@ export default function TasksApp({ employee, onSignOut, onModules }) {
     worktime?.current &&
     state?.critical.find((t) => !t.acknowledged && t.ready);
   return (
-    <TaskFeedback.Provider value={{ error, retry, busy }}>
+    <TaskFeedback.Provider value={{ error, retry, busy, clearError: () => setError("") }}>
       <div
         className="app tasks-app work-shell"
         lang={getLocale()}
@@ -213,14 +235,16 @@ export default function TasksApp({ employee, onSignOut, onModules }) {
           onModules={toModules}
           onSignOut={onSignOut}
           onOpenTask={setDetail}
-          onCreate={() => setCreating(true)}
+          onCreate={createHere}
           canCreate={canCreate}
         />
+        {/* Styled option list for every native <select> of the module (the selects stay the real controls). */}
+        <TasksSelectEnhancer />
         <WorkSidebar
           screen={current}
           capabilities={capabilities}
           onNavigate={setScreen}
-          onCreate={() => setCreating(true)}
+          onCreate={createHere}
           canCreate={canCreate}
         />
         {/* TODO: Temporarily disabled (РБ-001/РБ-003): the previous horizontal header and tab bar were
@@ -276,12 +300,26 @@ export default function TasksApp({ employee, onSignOut, onModules }) {
               }
             />
           ) : current === "processes" ? (
-            <ProcessesScreen {...props} locations={state?.locations || []} />
+            <ProcessesScreen
+              {...props}
+              locations={state?.locations || []}
+              draft={processDraft}
+              onDraftUsed={() => setProcessDraft(null)}
+            />
+          ) : current === "trash" ? (
+            <TrashScreen {...props} />
+          ) : current === "recurring" ? (
+            <RecurringScreen
+              {...props}
+              onCreate={(type) => setCreating({ type })}
+              openTemplate={recurringOpen}
+              onOpenTemplate={setRecurringOpen}
+            />
           ) : (
             /* TODO: Temporarily disabled (У-006):
                ) : current === "reports" ? (<ReportsScreen {...props} />
                ) : current === "schedule" ? (<ScheduleScreen {...props} /> */
-            <AdminScreen {...props} />
+            <AdminScreen {...props} employee={employee} />
           )}
         </main>
         {textSettings && (
@@ -295,6 +333,19 @@ export default function TasksApp({ employee, onSignOut, onModules }) {
             initialPlannedDate={creating.planned_date}
             initialEmployeeId={creating.employee_id}
             initialParent={creating.parent}
+            initialType={creating.type || "ordinary"}
+            onTaskCreated={() => {
+              // РБ-027: land in the object's section; planning keeps its own create flow
+              if (!creating.planned_date && current !== "tasks") setScreen("tasks");
+            }}
+            onRecurringCreated={(template) => {
+              setScreen("recurring");
+              setRecurringOpen(template.id);
+            }}
+            onProcessDraft={(draft) => {
+              setScreen("processes");
+              setProcessDraft(draft);
+            }}
             context={context}
             people={people}
             run={run}
@@ -308,6 +359,11 @@ export default function TasksApp({ employee, onSignOut, onModules }) {
             {...props}
             task={detail}
             onClose={() => setDetail(null)}
+            onOpenTemplate={(id) => {
+              setDetail(null);
+              setScreen("recurring");
+              setRecurringOpen(id);
+            }}
           />
         )}
         {critical && (

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import DateTimeInput from "../components/DateTimeInput";
 import { dateLabel } from "../dateTime";
 import { useEffect, useState } from "react";
@@ -50,11 +51,11 @@ export default function TaskSettingsScreen({
   );
   return (
     <section>
-      <h2>Налаштування роботи</h2>
+      <h2>{tr("Налаштування роботи")}</h2>
       <p role="alert">{error}</p>
       <form onSubmit={submit("settings_save")}>
         <label>
-          Часовий пояс
+          {tr("Часовий пояс")}
           <input
             name="company_timezone"
             defaultValue={context.settings.company_timezone}
@@ -62,7 +63,7 @@ export default function TaskSettingsScreen({
           />
         </label>
         <label>
-          Типова денна місткість, хв
+          {tr("Типова денна місткість, хв")}
           <input
             name="default_daily_task_capacity_minutes"
             type="number"
@@ -73,7 +74,7 @@ export default function TaskSettingsScreen({
           />
         </label>
         <label>
-          Горизонт планування, днів
+          {tr("Горизонт планування, днів")}
           <input
             name="planning_horizon_days"
             type="number"
@@ -84,34 +85,34 @@ export default function TaskSettingsScreen({
           />
         </label>
         <label>
-          Автоматичний перенос
+          {tr("Автоматичний перенос")}
           <select
             name="load_balancer_enabled"
             defaultValue={String(context.settings.load_balancer_enabled)}
           >
-            <option value="false">Вимкнено — лише рекомендації</option>
-            <option value="true">Увімкнено</option>
+            <option value="false">{tr("Вимкнено — лише рекомендації")}</option>
+            <option value="true">{tr("Увімкнено")}</option>
           </select>
         </label>
         <TasksButton type="submit" disabled={busy}>
-          Зберегти налаштування
+          {tr("Зберегти налаштування")}
         </TasksButton>
       </form>
       <form onSubmit={submit("department_save")}>
-        <h3>Відділ</h3>
+        <h3>{tr("Відділ")}</h3>
         <label>
-          Назва
+          {tr("Назва")}
           <input name="name" required />
         </label>
         <TasksButton type="submit" disabled={busy}>
-          Додати відділ
+          {tr("Додати відділ")}
         </TasksButton>
       </form>
       <form onSubmit={submit("employee_department")}>
-        <h3>Відділ співробітника</h3>
-        <label>Співробітник{person("employee_id")}</label>
+        <h3>{tr("Відділ співробітника")}</h3>
+        <label>{tr("Співробітник")}{person("employee_id")}</label>
         <label>
-          Відділ
+          {tr("Відділ")}
           <select name="department_id">
             {context.departments.map((d) => (
               <option key={d.id} value={d.id}>
@@ -121,17 +122,17 @@ export default function TaskSettingsScreen({
           </select>
         </label>
         <TasksButton type="submit" disabled={busy}>
-          Призначити відділ
+          {tr("Призначити відділ")}
         </TasksButton>
       </form>
       <form onSubmit={submit("reporting_save")}>
-        <h3>Підпорядкування</h3>
-        <label>Співробітник{person("employee_id")}</label>
-        <label>Керівник{person("manager_employee_id")}</label>
+        <h3>{tr("Підпорядкування")}</h3>
+        <label>{tr("Співробітник")}{person("employee_id")}</label>
+        <label>{tr("Керівник")}{person("manager_employee_id")}</label>
         <label>
-          Діє з
+          {tr("Діє з")}
           <DateTimeInput
-            aria-label="Діє з"
+            aria-label={tr("Діє з")}
             name="effective_from"
             type="date"
             required
@@ -139,28 +140,28 @@ export default function TaskSettingsScreen({
           />
         </label>
         <TasksButton type="submit" disabled={busy}>
-          Призначити керівника
+          {tr("Призначити керівника")}
         </TasksButton>
       </form>
       <form onSubmit={submit("scope_grant")}>
-        <h3>Доступ до співробітника або підлеглих</h3>
-        <label>Кому надати{person("grantee_employee_id")}</label>
+        <h3>{tr("Доступ до співробітника або підлеглих")}</h3>
+        <label>{tr("Кому надати")}{person("grantee_employee_id")}</label>
         <label>
-          Область
+          {tr("Область")}
           <select
             name="scope_type"
             value={scopeType}
             onChange={(e) => setScopeType(e.target.value)}
           >
-            <option value="employee">Співробітник</option>
-            <option value="hierarchy">Співробітник та його підлеглі</option>
-            <option value="department">Відділ</option>
-            <option value="location">Локал</option>
+            <option value="employee">{tr("Співробітник")}</option>
+            <option value="hierarchy">{tr("Співробітник та його підлеглі")}</option>
+            <option value="department">{tr("Відділ")}</option>
+            <option value="location">{tr("Локал")}</option>
           </select>
         </label>
         {scopeType === "department" ? (
           <label>
-            Відділ
+            {tr("Відділ")}
             <select name="department_id" required>
               {context.departments.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -171,14 +172,14 @@ export default function TaskSettingsScreen({
           </label>
         ) : scopeType === "location" ? (
           <label>
-            Номер локалу
+            {tr("Номер локалу")}
             <input name="location_id" type="number" min="1" required />
           </label>
         ) : (
-          <label>Ціль{person("target_employee_id")}</label>
+          <label>{tr("Ціль")}{person("target_employee_id")}</label>
         )}
         <label>
-          Дія
+          {tr("Дія")}
           <select name="permission">
             {[
               ["tasks.assign", "Призначення"],
@@ -189,22 +190,22 @@ export default function TaskSettingsScreen({
               ["tasks.schedule.manage", "Графік"],
             ].map(([k, v]) => (
               <option key={k} value={k}>
-                {v}
+                {tr(v)}
               </option>
             ))}
           </select>
         </label>
         <TasksButton type="submit" disabled={busy}>
-          Надати доступ
+          {tr("Надати доступ")}
         </TasksButton>
       </form>
       <form onSubmit={submit("capacity_save")}>
-        <h3>Особиста місткість</h3>
-        <label>Співробітник{person("employee_id")}</label>
+        <h3>{tr("Особиста місткість")}</h3>
+        <label>{tr("Співробітник")}{person("employee_id")}</label>
         <label>
-          Діє з
+          {tr("Діє з")}
           <DateTimeInput
-            aria-label="Діє з"
+            aria-label={tr("Діє з")}
             name="effective_from"
             type="date"
             required
@@ -212,7 +213,7 @@ export default function TaskSettingsScreen({
           />
         </label>
         <label>
-          Хвилин на день
+          {tr("Хвилин на день")}
           <input
             name="daily_task_capacity_minutes"
             type="number"
@@ -222,19 +223,19 @@ export default function TaskSettingsScreen({
           />
         </label>
         <TasksButton type="submit" disabled={busy}>
-          Зберегти місткість
+          {tr("Зберегти місткість")}
         </TasksButton>
       </form>
       <form onSubmit={submit("category_save")}>
-        <h3>Категорія</h3>
+        <h3>{tr("Категорія")}</h3>
         <label>
-          Назва
+          {tr("Назва")}
           <input name="name" required />
         </label>
         <label>
-          Батьківська категорія
+          {tr("Батьківська категорія")}
           <select name="parent_id">
-            <option value="">Без батьківської категорії</option>
+            <option value="">{tr("Без батьківської категорії")}</option>
             {context.categories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -243,10 +244,10 @@ export default function TaskSettingsScreen({
           </select>
         </label>
         <TasksButton type="submit" disabled={busy}>
-          Додати категорію
+          {tr("Додати категорію")}
         </TasksButton>
       </form>
-      <h3>Надані дозволи</h3>
+      <h3>{tr("Надані дозволи")}</h3>
       {admin?.scope_grants.map((g) => (
         <article key={g.id}>
           <p>
@@ -254,10 +255,10 @@ export default function TaskSettingsScreen({
             {g.department_id
               ? context.departments.find((d) => d.id === g.department_id)?.name
               : g.location_id
-                ? `Локал № ${g.location_id}`
+                ? tr("Локал № {n}", { n: g.location_id })
                 : personName(g.employee_id)}{" "}
             ·{" "}
-            {
+            {tr(
               {
                 "tasks.assign": "Призначення",
                 "tasks.read.scope": "Перегляд",
@@ -265,25 +266,25 @@ export default function TaskSettingsScreen({
                 "tasks.approve": "Погодження",
                 "tasks.report.scope": "Рапорти",
                 "tasks.schedule.manage": "Графік",
-              }[g.permission]
-            }
+              }[g.permission] || g.permission,
+            )}
           </p>
           <TasksButton
             type="submit"
             disabled={busy}
             onClick={() => run("scope_revoke", { id: g.id })}
           >
-            Відкликати доступ
+            {tr("Відкликати доступ")}
           </TasksButton>
         </article>
       ))}
-      <h3>Підпорядкування</h3>
+      <h3>{tr("Підпорядкування")}</h3>
       {admin?.reporting_lines.map((r) => (
         <div key={r.id}>
           <p>
             {personName(r.employee_id)} → {personName(r.manager_employee_id)} ·{" "}
             {dateLabel(r.effective_from)} —{" "}
-            {r.effective_to ? dateLabel(r.effective_to) : "без кінцевої дати"}
+            {r.effective_to ? dateLabel(r.effective_to) : tr("без кінцевої дати")}
           </p>
           {!r.effective_to && (
             <form
@@ -296,16 +297,16 @@ export default function TaskSettingsScreen({
               }}
             >
               <label>
-                Припинити з
+                {tr("Припинити з")}
                 <DateTimeInput
-                  aria-label="Припинити з"
+                  aria-label={tr("Припинити з")}
                   name="date"
                   type="date"
                   required
                 />
               </label>
               <TasksButton type="submit" disabled={busy}>
-                Припинити підпорядкування
+                {tr("Припинити підпорядкування")}
               </TasksButton>
             </form>
           )}

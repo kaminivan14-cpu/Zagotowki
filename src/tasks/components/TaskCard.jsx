@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import { duration, categoryName } from "../labels.uk";
 import { instantLabel } from "../dateTime";
 import { StatusBadge, PriorityBadge } from "./TaskBadges";
@@ -31,7 +32,7 @@ export default function TaskCard({ task, context, children, onDetails }) {
           )}
           {task.deadline_at && (
             <span>
-              Дедлайн: {instantLabel(task.deadline_at, zone)}
+              {tr("Дедлайн")}: {instantLabel(task.deadline_at, zone)}
             </span>
           )}
         </div>

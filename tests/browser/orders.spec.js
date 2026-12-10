@@ -416,6 +416,19 @@ test('Orders deletion labels use Ukrainian locale',async({page})=>{
  const s=state();s.locale='uk';s.orders=[deleteOrder(906)];await setup(page,s,2,'manager');await enter(page)
  await page.locator('.order-column summary').click();await page.getByRole('button',{name:'Видалити замовлення',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('Ви впевнені')
 })
+// Safari does not focus a pressed button: focus goes to the nearest focusable ancestor (the order card, tabIndex=-1).
+// The card menu closed on that blur before the click and «Usuń zamówienie» did nothing (owner report 2026-11-30).
+test('Orders card menu action works when the press moves focus to the card (Safari focus model)',async({page,browserName})=>{
+ const s=state();s.orders=[deleteOrder(908)];await setup(page,s,1,'administrator');await enter(page)
+ await page.evaluate(()=>document.addEventListener('mousedown',e=>{const b=e.target instanceof Element&&e.target.closest('.module-menu-items button');if(b){e.preventDefault();b.closest('[tabindex]').focus({preventScroll:true})}},true))
+ await page.locator('.order-column summary').click();await page.getByRole('button',{name:'Usuń zamówienie',exact:true}).click()
+ await expect(page.getByRole('dialog')).toContainText('SB-DELETE-908')
+ await page.getByRole('dialog').getByRole('button',{name:'Anuluj'}).click();await expect(page.getByRole('dialog')).toHaveCount(0)
+ // keyboard focus leaving the menu (Tab) still closes it; Safari's Tab skips buttons by default, so not in WebKit
+ if(browserName==='webkit')return
+ const menu=page.locator('.order-column .module-menu');await menu.locator('summary').focus();await page.keyboard.press('Enter');await expect(menu).toHaveAttribute('open','')
+ await page.keyboard.press('Tab');await page.keyboard.press('Tab');await expect(menu).not.toHaveAttribute('open','')
+})
 test('Orders deletion is hidden from other roles even with accidental capability',async({page})=>{
  const s=state();s.orders=[deleteOrder(907)];caps['su-chef'].push('orders.delete')
  try{await setup(page,s,3,'su-chef');await enter(page);await expect(page.locator('.order-column')).toHaveCount(1);await expect(page.locator('.order-column summary')).toHaveCount(0);await expect(page.getByRole('button',{name:/Usuń/})).toHaveCount(0)}finally{caps['su-chef']=caps['su-chef'].filter(x=>x!=='orders.delete')}

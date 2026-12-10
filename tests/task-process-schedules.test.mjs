@@ -11,7 +11,9 @@ test('editor defaults, shared edges, deadline conflicts and DAG',()=>{
 })
 test('locale changes labels but not dates or data; fallback is nonempty; DST uses calendar days',()=>{setLocale('pl');assert.equal(getLocale(),'pl');assert.equal(tr('Створити завдання'),'Utwórz zadanie');assert.equal(tr('unknown-key'),'unknown-key');assert.equal(dateLabel('2026-10-25'),'25.10.2026');assert.equal(localToInstant(addDays('2026-10-20',7)+'T17:00','Europe/Warsaw'),'2026-10-27T16:00:00.000Z');setLocale('uk');assert.equal(tr('Створити завдання'),'Створити завдання')})
 test('DB: task defaults, interruption scope, recurrence, latest launch, deadlines, snapshots and retry',async t=>{
- const db=await auditDatabase();t.after(()=>db.close());await db.exec(`UPDATE public."Employees" SET role='administrator' WHERE id=1;SET request.jwt.claim.sub='${uid(1)}';SET ROLE authenticated;`)
+ // Legacy ordinary-task recurrence (РБ-005) is the source data of the РБ-022 migration; 202611190005 switches it off
+ // (RECURRENCE_MOVED, covered in tests/plan2-legacy.test.mjs), so this legacy engine is exercised on the chain before it.
+ const db=await auditDatabase({migrations:f=>f<'202611190005'});t.after(()=>db.close());await db.exec(`UPDATE public."Employees" SET role='administrator' WHERE id=1;SET request.jwt.claim.sub='${uid(1)}';SET ROLE authenticated;`)
  const cmd=async(action,args,op=randomUUID())=>(await db.query('SELECT public.tasks_command($1,$2::jsonb,$3::uuid) v',[action,JSON.stringify(args),op])).rows[0].v
  const created=await cmd('create',{title:'Defaults'});assert.equal(created.estimated_minutes,30);assert.equal(created.assigned_to_employee_id,1);assert.equal(created.priority,'medium');assert.equal(created.category_id,null);assert.ok(created.deadline_at)
  await assert.rejects(cmd('create',{title:''}),/check constraint/)

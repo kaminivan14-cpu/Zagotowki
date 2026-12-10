@@ -1,3 +1,4 @@
+import { tr } from "../../i18n/runtime";
 import { useEffect, useState } from "react";
 import { read, errorText } from "../client";
 import Files, { FileLink } from "./Files";
@@ -24,7 +25,7 @@ export default function TaskResult({ task, run, busy, revision }) {
       live = false;
     };
   }, [task.id, task.version, revision]);
-  if (!data) return <p>{error || "Завантаження результату…"}</p>;
+  if (!data) return <p>{error || tr("Завантаження результату…")}</p>;
   const spec = data.step || {},
     required =
       spec.result_type !== "done" ||
@@ -32,19 +33,19 @@ export default function TaskResult({ task, run, busy, revision }) {
       spec.requires_confirmation;
   return (
     <section className="task-result">
-      <h3>Інструкції та результат</h3>
+      <h3>{tr("Інструкції та результат")}</h3>
       <Files ids={data.attachments} />
       {spec.expected_result && <p>{spec.expected_result}</p>}
       {required && (
         <>
-          <p>Очікується: {resultTypes[spec.result_type]}</p>
+          <p>{tr("Очікується")}: {resultTypes[spec.result_type]}</p>
           {data.result && (
             <p>
               {data.result.approved_at
-                ? "Результат підтверджено"
+                ? tr("Результат підтверджено")
                 : spec.requires_confirmation || spec.result_type === "approval"
-                  ? "Результат збережено. Очікуємо підтвердження."
-                  : "Результат збережено"}
+                  ? tr("Результат збережено. Очікуємо підтвердження.")
+                  : tr("Результат збережено")}
             </p>
           )}
           {!["completed", "cancelled"].includes(task.status) && (
@@ -66,7 +67,7 @@ export default function TaskResult({ task, run, busy, revision }) {
             >
               {spec.result_type === "comment" && (
                 <label>
-                  Коментар до результату
+                  {tr("Коментар до результату")}
                   <textarea
                     name="text"
                     required
@@ -76,7 +77,7 @@ export default function TaskResult({ task, run, busy, revision }) {
               )}
               {spec.result_type === "number" && (
                 <label>
-                  Числовий результат
+                  {tr("Числовий результат")}
                   <input
                     name="number"
                     type="number"
@@ -88,7 +89,7 @@ export default function TaskResult({ task, run, busy, revision }) {
               )}
               {spec.result_type === "link" && (
                 <label>
-                  Посилання на результат
+                  {tr("Посилання на результат")}
                   <input
                     name="url"
                     type="url"
@@ -109,7 +110,7 @@ export default function TaskResult({ task, run, busy, revision }) {
                 />
               )}
               <TasksButton type="submit" disabled={busy}>
-                Зберегти результат
+                {tr("Зберегти результат")}
               </TasksButton>
             </form>
           )}
@@ -128,7 +129,7 @@ export function ResultInbox({ run, busy, revision }) {
         if (live) setRows(r);
       })
       .catch(() => {
-        if (live) setError("Не вдалося завантажити підтвердження");
+        if (live) setError(tr("Не вдалося завантажити підтвердження"));
       });
     return () => {
       live = false;
@@ -139,7 +140,7 @@ export function ResultInbox({ run, busy, revision }) {
       {error && <p role="alert">{error}</p>}
       {rows.length > 0 && (
         <details className="result-inbox">
-          <summary>Підтвердження результатів ({rows.length})</summary>
+          <summary>{tr("Підтвердження результатів ({n})", { n: rows.length })}</summary>
           {rows.map((t) => (
             <article key={t.id}>
               <h3>{t.title}</h3>
@@ -147,7 +148,7 @@ export function ResultInbox({ run, busy, revision }) {
               {t.value.number != null && <p>{t.value.number}</p>}
               {t.value.url && (
                 <a href={t.value.url} target="_blank" rel="noreferrer">
-                  Відкрити посилання
+                  {tr("Відкрити посилання")}
                 </a>
               )}
               {t.value.file_id && <FileLink id={t.value.file_id} />}
@@ -158,7 +159,7 @@ export function ResultInbox({ run, busy, revision }) {
                   run("result_approve", { task_id: t.id, version: t.version })
                 }
               >
-                Підтвердити результат
+                {tr("Підтвердити результат")}
               </TasksButton>
             </article>
           ))}

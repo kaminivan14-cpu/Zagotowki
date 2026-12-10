@@ -19,6 +19,9 @@ export default function Processes({
   revision,
   people,
   onDetails,
+  // РБ-027: title/description typed in the unified «Створити» dialog with the «Процес» type
+  draft,
+  onDraftUsed,
 }) {
   const [data, setData] = useState(null),
     [error, setError] = useState(""),
@@ -39,6 +42,12 @@ export default function Processes({
       live = false;
     };
   }, [revision]);
+  // A draft from the unified create dialog opens the existing wizard (derived during render, no extra state).
+  const draftEditor =
+    draft && data && context.capabilities.includes("processes.manage")
+      ? { definition: { ...blankProcess(), name: draft.title || blankProcess().name, description: draft.description || "" } }
+      : null;
+  const openEditor = editor || draftEditor;
   return (
     <section className="process-workspace">
       <div className="admin-toolbar">
@@ -94,12 +103,15 @@ export default function Processes({
               setInstance,
             }}
           />
-          {editor && (
+          {openEditor && (
             <ProcessWizard
-              key={editor.id || "new"}
-              initial={editor}
+              key={openEditor.id || "new"}
+              initial={openEditor}
               {...{ context, directory, run, busy, people }}
-              onClose={() => setEditor(null)}
+              onClose={() => {
+                setEditor(null);
+                onDraftUsed?.();
+              }}
               roles={data.positions || []}
             />
           )}

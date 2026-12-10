@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 // focus to its trigger. The caller owns the open state: pass `open` and a `close` callback; the returned ref
 // goes on the wrapper that contains both the trigger (marked with aria-expanded) and the panel.
 // Generalised from src/tasks/processes/useDismissDropdown.js so menus, popovers and panels behave alike.
-export default function useTasksDismissable(open, close) {
+// `panelRef` (optional): a floating panel rendered outside the wrapper (portal) that also counts as inside.
+export default function useTasksDismissable(open, close, panelRef = null) {
   const ref = useRef(null),
     closeRef = useRef(close);
   useEffect(() => {
@@ -13,7 +14,8 @@ export default function useTasksDismissable(open, close) {
   useEffect(() => {
     if (!open) return undefined;
     const outside = (e) => {
-        if (ref.current && !ref.current.contains(e.target))
+        const panel = panelRef ? panelRef.current : null;
+        if (ref.current && !ref.current.contains(e.target) && !(panel && panel.contains(e.target)))
           closeRef.current?.();
       },
       escape = (e) => {
@@ -29,6 +31,6 @@ export default function useTasksDismissable(open, close) {
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape, true);
     };
-  }, [open]);
+  }, [open, panelRef]);
   return ref;
 }
