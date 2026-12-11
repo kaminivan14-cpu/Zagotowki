@@ -16,7 +16,11 @@ test('every difference between the repository and TEST history is classified', (
  assert.deepEqual([r.pending_unclassified, r.remote_only_unclassified, r.manifest_stale], [[], [], []])
  assert.deepEqual(r.pending_classified.filter(x => x.status !== 'applied').map(x => [x.version, x.status]),
   [['202610070001', 'excluded'], ['202610100001', 'excluded'], ['202610100002', 'excluded'], ['202610260002', 'superseded-not-recorded']])
- assert.equal(Object.values(manifest.local_only).filter(k => k.status === 'applied').length, 14, 'one remote row per applied Plan 2 step')
+ const applied = Object.entries(manifest.local_only).filter(([, k]) => k.status === 'applied')
+ assert.equal(applied.filter(([v]) => v < '202612100001').length, 14, 'one remote row per applied Plan 2 step')
+ // Stage 3 (2026-12-10): every Stage 3 migration is applied to TEST under its apply-time version (one remote row each)
+ assert.deepEqual(applied.filter(([v]) => v >= '202612100001').map(([v]) => v), files.filter(v => v >= '202612100001'))
+ assert.equal(new Set(applied.map(([, k]) => k.remote)).size, applied.length, 'no shared remote row')
 })
 
 test('a new migration or an unknown remote row makes the guard fail', () => {

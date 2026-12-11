@@ -10,6 +10,7 @@ import "./orders.css";
 import WorktimeProvider from "../worktime/WorktimeProvider";
 import { useWorktime } from "../worktime/context";
 import { taskIdFromSearch } from "../tasks/taskLink.js";
+import { isWorkEntry, normalizeWorkPath } from "../workEntry.js";
 import WorktimePanel from "../worktime/WorktimePanel";
 const modules = [
   {
@@ -58,7 +59,11 @@ export default function ModuleShell({ pracownik, onSignOut }) {
         const available = modules.filter((m) =>
           moduleAllowed(runtimeEnvironment, pracownik.role, m.id, data),
         );
-        if (available.length === 1) setModule(available[0].id);
+        // РБ-040: the standalone Work entry opens Work only (or nothing: no module selector there)
+        if (isWorkEntry()) {
+          normalizeWorkPath();
+          setModule(available.some((m) => m.id === "tasks") ? "tasks" : null);
+        } else if (available.length === 1) setModule(available[0].id);
         // Task deep link (`?task=<id>`): open the Tasks module directly when the user may use it.
         else if (
           taskIdFromSearch(window.location.search) &&
@@ -107,7 +112,21 @@ function ModuleContent({ pracownik, caps, module, setModule }) {
     back = () => setModule(null);
   const canAccess = caps.includes("worktime.access");
   let screen;
-  if (module === "production" && caps.includes("production.access"))
+  // РБ-040: on /robota/ only the Work application is reachable — no module selector, no other module, no «Модулі».
+  if (isWorkEntry())
+    screen =
+      module === "tasks" && moduleAllowed(runtimeEnvironment, pracownik.role, "tasks", caps) ? (
+        <Suspense fallback={<p role="status">Завантаження роботи…</p>}>
+          <TasksApp employee={pracownik} onSignOut={w.logout} />
+        </Suspense>
+      ) : (
+        <div className="app module-selector">
+          <h1>{tr("Робота")}</h1>
+          <p role="alert">{tr("Немає доступу до модуля «Робота». Зверніться до адміністратора.")}</p>
+          <button onClick={w.logout}>{tr("Вийти")}</button>
+        </div>
+      );
+  else if (module === "production" && caps.includes("production.access"))
     screen = (
       <App
         pracownik={pracownik}
@@ -167,7 +186,7 @@ function ModuleContent({ pracownik, caps, module, setModule }) {
   return (
     <>
       <div hidden={panel}>{screen}</div>
-      {panel && canAccess && (
+      {panel && canAccess && !isWorkEntry() && (
         <WorktimePanel capabilities={caps} onBack={() => setPanel(false)} />
       )}
     </>

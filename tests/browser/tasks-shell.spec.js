@@ -67,11 +67,11 @@ async function setup(page,{width=1440,extraCaps=[],deniedTask=null,path='/'}={})
 async function shot(_page, _name) {}
 for(const width of [375,768,1440])test(`compact header, sidebar and hidden sections ${width}`,async({page})=>{
  await setup(page,{width});const nav=page.getByRole('navigation',{name:'Розділи роботи'})
- await expect(nav.getByRole('button')).toHaveText(['Робота','Планування','Процеси','Завдання','Періодичні завдання'])
+ await expect(nav.getByRole('button')).toHaveText(['Завдання','Періодичні завдання','Процеси']);await expect(page.locator('.work-sidebar').getByRole('button',{name:'Кошик',exact:true})).toHaveCount(0)
  await expect(page.getByRole('button',{name:'Звіти',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Графік',exact:true})).toHaveCount(0)
  await expect(page.getByRole('banner').getByLabel('Мова',{exact:true})).toBeVisible();await expect(page.locator('select[aria-label="Мова"]:visible')).toHaveCount(1)
  await expect(page.getByRole('banner').locator('.work-header-actions > .tk-btn',{hasText:'Адмін панель'})).toHaveCount(0);await expect(page.getByRole('banner').getByRole('button',{name:'Налаштування',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Сповіщення: 1 непрочитаних',exact:true})).toBeVisible()
- await expect(page.getByRole('button',{name:'Створити завдання',exact:true})).toHaveCount(1)
+ await expect(page.locator('.work-sidebar,.work-header').locator(':is(button):visible',{hasText:'Створити завдання'})).toHaveCount(1)
  await expect(page.getByRole('banner').getByRole('button',{name:'Модулі',exact:true})).toBeVisible()
  await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await expect(page.getByRole('button',{name:'Вийти',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Налаштування',exact:true})).toBeVisible();await expect(page.locator('.work-account-panel').getByRole('button',{name:'Адмін панель',exact:true})).toHaveCount(1);await expect(page.getByRole('button',{name:'Модулі',exact:true})).toHaveCount(1);await page.keyboard.press('Escape')
  await shot(page,`shell-${width}`);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
@@ -197,7 +197,7 @@ test('module navigation: without a task link the module selector stays first; a 
 test('Reports and Schedule are disabled: no navigation entry, no screen, even with reporting capabilities',async({page})=>{
  const calls=await setup(page,{extraCaps:['tasks.report.scope','tasks.schedule.manage']});await expect(page.getByRole('navigation',{name:'Розділи роботи'})).toBeVisible()
  const nav=page.getByRole('navigation',{name:'Розділи роботи'})
- await expect(nav.getByRole('button')).toHaveText(['Робота','Планування','Процеси','Завдання','Періодичні завдання'])
+ await expect(nav.getByRole('button')).toHaveText(['Завдання','Періодичні завдання','Процеси']);await expect(page.locator('.work-sidebar').getByRole('button',{name:'Кошик',exact:true})).toHaveCount(0)
  for(const name of ['Звіти','Графік'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0)
  await expect(page.getByRole('heading',{name:/Звіти|Графік/})).toHaveCount(0)
  expect(calls.some(c=>/report|schedule_events|tasks_schedule/.test(c.name))).toBe(false)

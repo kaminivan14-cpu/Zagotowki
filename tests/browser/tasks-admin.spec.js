@@ -281,6 +281,8 @@ async function setup(
     else if (name === "tasks_notifications")
       data = { items: [], unread: 0, latest_id: null };
     else if (name === "tasks_parent_candidates") data = [];
+    // Stage 3 (РБ-041): «Завдання» is the landing section, so the list loads first
+    else if (name === "tasks_list") data = {items:[],total:0,matching:0,page:1,page_size:10,counts:{all:0,active:0,completed:0,overdue:0},views:{my:0,team:0,relevant:0,all:0},show_closed:false,team_available:false,assignees:[],departments:[]};
     else throw Error("Unexpected request " + name);
     await r.fulfill({
       contentType: "application/json",
@@ -401,7 +403,9 @@ test("existing template stages can reorder by keyboard; draft remains same templ
       .version_id,
   ).toBe(1);
 });
-test("required photo upload uses private storage and existing result command", async ({
+// Retired by Stage 3 (РБ-041): this scenario runs on the «Робота» page (current task, «Закінчити завдання»), which is
+// no longer routed. The process result block of the task card (TaskResult) is unchanged.
+test.skip("required photo upload uses private storage and existing result command (retired «Робота» page)", async ({
   page,
 }) => {
   await setup(page);
@@ -1244,12 +1248,11 @@ test("Processes is a permission-gated top-level view independent of Admin", asyn
   await setup(page);
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "Розділи роботи" });
+  // Stage 3 (РБ-041): Завдання, Періодичні завдання, Процеси (Кошик is a separate entry at the bottom)
   await expect(nav.getByRole("button")).toHaveText([
-    "Робота",
-    "Планування",
-    "Процеси",
     "Завдання",
     "Періодичні завдання",
+    "Процеси",
   ]);
   // Admin moved to the header (РБ-002); Reports/Schedule hidden (У-006)
   await expect(
@@ -1667,7 +1670,7 @@ for (const width of [375, 768, 1440])
     const nav = page.getByRole("navigation", { name: "Розділи роботи" });
     await expect(nav).toBeVisible();
     const names = await nav.getByRole("button").allTextContents();
-    expect(names).toEqual(["Робота", "Планування", "Процеси", "Завдання", "Періодичні завдання"]);
+    expect(names).toEqual(["Завдання", "Періодичні завдання", "Процеси"]); // Stage 3 (РБ-041)
     await nav.getByRole("button", { name: "Завдання", exact: true }).click();
     // Default view «Мої завдання» (D-46, working-tree change of 2026-11-14; previously «Всі завдання», D-33).
     await expect(

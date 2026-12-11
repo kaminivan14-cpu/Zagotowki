@@ -1,10 +1,10 @@
 {
  "project_ref": "meuzkduxttjcuiynsnaa",
- "reviewed": "2026-11-29",
+ "reviewed": "2026-12-11",
  "cli_version": "3.2.0",
  "rules": [
   "Never run `supabase db push` against this project: entries below are deliberately not applied or recorded under apply-time versions.",
-  "Never run `supabase migration repair --status reverted` on the remote_only versions and never `db push --include-all`: the remote-only apply-time rows (14 since 202611290001) are the interlock that makes every push refuse (DbPushMissingLocalError).",
+  "Never run `supabase migration repair --status reverted` on the remote_only versions and never `db push --include-all`: the remote-only apply-time rows (24 since 202612100010) are the interlock that makes every push refuse (DbPushMissingLocalError).",
   "A push after reverting them would apply 202610070001 (ends manager PIN login), 202610100001 and 202610100002 (production only) before stopping at 202610260002 (local replay 2026-11-21, scratchpad push-hazard).",
   "New TEST migrations are applied one by one with a catalog-fingerprint gate, then classified here (scripts/migration-push-guard.mjs fails on unclassified entries)."
  ],
@@ -26,6 +26,16 @@
   "202611210002": { "status": "applied", "remote": "20261121182925" },
   "202611210003": { "status": "applied", "remote": "20261121205234" },
   "202611280001": { "status": "applied", "remote": "20261128135519" },
-  "202611290001": { "status": "applied", "remote": "20261129152400" }
+  "202611290001": { "status": "applied", "remote": "20261129152400" },
+  "202612100001": { "status": "applied", "remote": "20261210184005" },
+  "202612100002": { "status": "applied", "remote": "20261210184025" },
+  "202612100003": { "status": "applied", "remote": "20261210184039" },
+  "202612100004": { "status": "applied", "remote": "20261210184052" },
+  "202612100005": { "status": "applied", "remote": "20261210184116" },
+  "202612100006": { "status": "applied", "remote": "20261210200642" },
+  "202612100007": { "status": "applied", "remote": "20261210205511" },
+  "202612100008": { "status": "applied", "remote": "20261211055152" },
+  "202612100009": { "status": "applied", "remote": "20261211184848" },
+  "202612100010": { "status": "applied", "remote": "20261211192722" }
  }
 }

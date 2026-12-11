@@ -1132,17 +1132,48 @@
   color: var(--tk-primary);
 }
 .work-shell .task-multi-panel {
-  min-width: 230px;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  max-width: calc(100vw - 16px);
   padding: 6px;
+}
+.work-shell .task-multi-panel.is-clamped {
+  overflow: hidden;
+}
+.work-shell .task-multi-panel > .task-multi-search,
+.work-shell .task-multi-panel > .task-multi-hint,
+.work-shell .task-multi-panel > .task-multi-actions {
+  flex: none;
+}
+.work-shell .task-multi-panel > .task-multi-options {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 /* One option per row: checkbox and text side by side, the whole row is the hit target. */
 .work-shell .task-multi-options .tk-check {
   display: flex;
+  /* owner report 2026-12-11: a long name wrapped under its checkbox and overlapped the next row — the row never shrinks
+     inside the scrolling list, the checkbox stays on the left and the name wraps beside it */
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: flex-start;
   width: 100%;
   min-height: 34px;
-  padding: 4px 8px;
+  height: auto;
+  padding: 7px 8px;
   border-radius: 6px;
   font-size: 14px;
+  line-height: 1.35;
+}
+.work-shell .task-multi-options .tk-check input[type="checkbox"] {
+  flex: none;
+  margin-top: 1px;
+}
+.work-shell .task-multi-options .task-multi-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .work-shell .task-multi-options .tk-check:hover {
   background: var(--tk-bg);
@@ -1271,19 +1302,78 @@
    (full title in the tooltip) instead of widening the table and pushing «Відновити» out of view. */
 .work-shell .task-trash-table {
   table-layout: fixed;
-  min-width: 680px;
+  /* Stage 3 adds the «Підзавдань» column: slightly narrower fixed columns keep the title column readable without
+     sideways scrolling on desktop (phones scroll inside the table region) */
+  min-width: 720px;
 }
 .work-shell .task-trash-table .trash-col-by {
-  width: 18%;
+  width: 16%;
+}
+.work-shell .task-trash-table .trash-col-subtasks {
+  width: 88px;
+}
+/* РБ-036: search + date sort; the row just deleted is highlighted when opened from the toast */
+.work-shell .task-trash-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tk-space-2, 8px);
+  padding: var(--tk-space-3, 12px) var(--tk-space-3, 12px) 0;
+}
+.work-shell .task-trash-toolbar .tk-search {
+  max-width: 360px;
+  flex: 1 1 240px;
+}
+/* РБ-036: sortable column headers look and behave like controls (hover, pointer, icon); the active one is blue */
+.work-shell .task-trash-sort {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.work-shell .task-trash-sort:hover {
+  background: var(--tk-primary-soft, #eff6ff);
+  color: var(--tk-primary, #2563eb);
+}
+.work-shell .task-trash-sort.is-active {
+  color: var(--tk-primary, #2563eb);
+}
+.work-shell .task-trash-sort .task-trash-sort-icon {
+  flex: none;
+}
+.work-shell .task-trash-sort:not(.is-active) .task-trash-sort-icon {
+  color: var(--tk-text-3, #94a3b8);
+}
+.work-shell .task-trash-sort:hover .task-trash-sort-icon {
+  color: inherit;
+}
+.work-shell .task-trash-sort:focus-visible {
+  outline: 2px solid var(--tk-focus, #2563eb);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-shell .task-trash-sort {
+    transition: none;
+  }
+}
+.work-shell .task-trash-table tr.is-focused td {
+  background: var(--tk-highlight, #fff7d6);
 }
 .work-shell .task-trash-table .trash-col-when {
-  width: 168px;
-}
-.work-shell .task-trash-table .trash-col-left {
   width: 150px;
 }
+.work-shell .task-trash-table .trash-col-left {
+  width: 128px;
+}
 .work-shell .task-trash-table .trash-col-actions {
-  width: 156px;
+  width: 144px;
 }
 .work-shell .tk-table.task-trash-table th {
   white-space: normal;
@@ -1319,4 +1409,68 @@
   .work-shell .recurring-table .recurring-col-rule {
     width: 32%;
   }
+}
+/* ── Stage 3 ───────────────────────────────────────────────────────────────────────────────────────────────────── */
+/* РБ-032: the status cell is the in-place selector (badge + chevron) */
+.task-tree .col-status {
+  width: 150px;
+}
+.work-shell .task-tree td.task-tree-status {
+  overflow: visible;
+}
+/* РБ-034: optional department column */
+.task-tree .col-department {
+  width: 140px;
+}
+.work-shell .task-tree td.task-tree-department {
+  overflow: hidden;
+}
+/* РБ-039: process root marker */
+.task-tree-process {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 4px;
+  color: var(--tk-primary);
+}
+/* РБ-035: «↑ #89 Назва (виконано)» for an active subtask of a hidden closed parent */
+.work-shell .task-tree-parent-ref {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  margin-inline-start: 6px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tk-text-3);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.work-shell .task-tree-parent-ref:hover {
+  color: var(--tk-primary);
+  background: var(--tk-primary-soft);
+}
+/* РБ-033: multi-select panel search and counts */
+.work-shell .task-multi-search {
+  margin-bottom: 8px;
+}
+.work-shell .task-multi-options {
+  max-height: min(280px, 45vh);
+  overflow-y: auto;
+}
+.work-shell .task-multi-options .tk-check small {
+  margin-inline-start: 4px;
+}
+.work-shell .task-multi-hint,
+.work-shell .task-multi-empty {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.work-shell .task-multi-count {
+  color: var(--tk-primary);
+  font-weight: 600;
 }

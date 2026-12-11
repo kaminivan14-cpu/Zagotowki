@@ -1,5 +1,6 @@
 import { supabase } from "../../supabase";
 import { tr } from "../../i18n/runtime";
+import { isWorkEntry } from "../../workEntry";
 // РБ-028 helpers shared by the admin access UI and the invitation page.
 export const accessLabels = {
   invited: "Запрошено",
@@ -18,7 +19,9 @@ export const accessErrors = {
   OWNER_ONLY: "Лише власник керує доступом власників і адміністраторів.",
 };
 export async function callAccess(body) {
-  const { data, error } = await supabase.functions.invoke("employee-access", { body });
+  // РБ-040: invitations sent from the standalone Work entry link back to /robota/ (fixed path chosen by the server)
+  const payload = isWorkEntry() && ["invite", "resend"].includes(body?.action) ? { ...body, entry: "work" } : body;
+  const { data, error } = await supabase.functions.invoke("employee-access", { body: payload });
   if (!error) return data;
   let code = "FAILED";
   try {

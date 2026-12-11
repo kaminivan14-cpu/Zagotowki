@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { auditDatabase, uid } from './helpers/audit-db.mjs'
+import { completeTask } from './helpers/stage3.mjs'
 
 // Work module update: hierarchy, completion guard, direct-child progress, views, chain filtering,
 // safe deletion, attachments, immutable activity and personal notifications (РБ-004 … РБ-014).
@@ -43,10 +44,10 @@ test('parent completion is refused until every direct child is finished; progres
  const p=await cmd('create',{title:'Parent'})
  const kids=[];for(const n of [1,2,3,4])kids.push(await cmd('create',{title:`Child ${n}`,parent_task_id:p.id}))
  const grand=await cmd('create',{title:'Grandchild done',parent_task_id:kids[2].id})
- const done=async task=>cmd('mark_completed',{task_id:task.id,version:(await details(task.id)).task.version,confirmed:true})
+ const done=async task=>completeTask(cmd, task.id, (await details(task.id)).task.version)
  await done(grand);await done(kids[0]);await done(kids[1])
  await assert.rejects(done(p),/SUBTASKS_INCOMPLETE/)
- assert.equal((await details(p.id)).task.status,'unplanned')
+ assert.equal((await details(p.id)).task.status,'review') // Stage 3: the refused Done leaves the parent in Review
  const row=(await list({view:'all'})).items.find(t=>t.id===p.id)
  assert.deepEqual(row.progress,{total:4,done:2,percent:50})
  assert.equal((await list({view:'all'})).items.find(t=>t.id===kids[3].id).progress,null)
@@ -61,7 +62,7 @@ test('completed tasks leave active lists, filters keep the minimal ancestor chai
  const p=await cmd('create',{title:'Project'})
  const c1=await cmd('create',{title:'Alpha',parent_task_id:p.id}),c2=await cmd('create',{title:'Beta',parent_task_id:p.id})
  const n=await cmd('create',{title:'Needle task',parent_task_id:c2.id})
- await cmd('mark_completed',{task_id:c1.id,version:c1.version,confirmed:true})
+ await completeTask(cmd, c1.id, c1.version)
  let r=await list({view:'all'})
  assert.deepEqual(titles(r),['Project','Beta','Needle task']);assert.equal(r.total,1);assert.deepEqual(r.items.map(t=>t.depth),[0,1,2]);assert.deepEqual(r.items.map(t=>t.match),[true,true,true])
  const completed=await list({view:'all',tab:'completed'});assert.deepEqual(titles(completed),['Project','Alpha']);assert.deepEqual(completed.items.map(t=>t.match),[false,true])
@@ -131,11 +132,11 @@ test('personal notifications are scoped, deduplicated and independent from the a
  assert.deepEqual(await cmd('notification_read',{id:box.items[0].id}),read)
  await as(5);await assert.rejects(cmd('notification_read',{id:box.items[0].id}),/TASKS_DENIED/)
  const child=await cmd('create',{title:'Sub',parent_task_id:task.id})
- await cmd('mark_completed',{task_id:child.id,version:child.version,confirmed:true})
+ await completeTask(cmd, child.id, child.version)
  await as(2);box=await inbox('unread')
  // child created by five and completed by five: the creator of the parent learns about progress, once per event
  assert.deepEqual(box.items.map(n=>n.kind),['PROGRESS_CHANGED','PROGRESS_CHANGED']);assert.deepEqual(box.items.map(n=>n.task.id),[task.id,task.id])
- await db.exec('RESET ROLE');assert.equal((await db.query('SELECT count(*)::int c FROM public."Task_notifications" n WHERE n.event_id=(SELECT id FROM public."Task_events" WHERE task_id=$1 AND event_type=$2)',[child.id,'TASK_COMPLETED'])).rows[0].c,1);await as(2)
+ await db.exec('RESET ROLE');assert.equal((await db.query('SELECT count(*)::int c FROM public."Task_notifications" n WHERE n.event_id=(SELECT id FROM public."Task_events" WHERE task_id=$1 AND event_type=$2 AND metadata->>\'to\'=\'completed\')',[child.id,'TASK_STATUS_CHANGED'])).rows[0].c,1);await as(2)
  const all=await cmd('notifications_read_all',{before_id:box.latest_id});assert.equal(all.updated,2);assert.equal(await unread(),0)
  assert.ok((await details(task.id)).events.some(e=>e.event_type==='COMMENT_ADDED'))
  await as(1);await assert.rejects(db.query('SELECT * FROM public."Task_notifications"'),/permission denied/);assert.equal((await inbox()).items.length,0)

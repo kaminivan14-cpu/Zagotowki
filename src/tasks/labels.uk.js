@@ -11,16 +11,20 @@ export const urgencies = localized({
   critical_now: "Негайно — перервати роботу",
 });
 export const statuses = localized({
-  // РБ-026: Backlog is the first status of ordinary tasks.
-  backlog: "Backlog",
+  // Stage 3 (РБ-032): five primary statuses, then the special ones (stable codes, localized labels).
+  backlog: "Беклог",
+  todo: "До виконання",
+  in_progress: "В роботі",
+  review: "На перевірці",
+  completed: "Виконано",
+  on_hold: "Призупинено",
+  cancelled: "Скасовано",
+  // Former values (history, older servers): shown as their Stage 3 equivalent.
+  unplanned: "До виконання",
+  planned: "До виконання",
+  paused: "Призупинено",
   draft: "Чернетка",
   pending_approval: "Очікує погодження",
-  unplanned: "Не заплановано",
-  planned: "Заплановано",
-  in_progress: "У роботі",
-  paused: "Призупинено",
-  completed: "Виконано",
-  cancelled: "Скасовано",
   blocked: "Заблоковано",
 });
 export const scheduleTypes = localized({
@@ -63,6 +67,10 @@ export const events = localized({
   CHECKLIST_REORDERED: "Змінено порядок чек-листа",
   COMMENT_EDITED: "Коментар змінено",
   COMMENT_DELETED: "Коментар видалено",
+  TASK_STATUS_CHANGED: "Змінено статус",
+  TASK_DEPARTMENT_CHANGED: "Змінено відділ",
+  TASK_TIMER_STARTED: "Таймер запущено",
+  TASK_TIMER_STOPPED: "Таймер зупинено",
 });
 export const duration = (value) =>
   value == null
@@ -126,6 +134,7 @@ export const eventReason = (reason) =>
     critical_interrupt: "Перерва на термінове завдання",
     manual_completion: "Позначено виконаним без додаткового часу",
     process_launch: "Створено під час запуску процесу",
+    process_regroup: "Створено під час переведення запущеного процесу на кореневе завдання",
     process_relative_date:
       "Строк визначено після завершення попереднього етапу",
   })[reason] || reason;

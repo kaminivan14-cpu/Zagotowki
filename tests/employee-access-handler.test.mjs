@@ -108,4 +108,10 @@ test('employee-access origins: additional allowed origins, local http only outsi
  const r = await handler(new Request('https://fn.test/employee-access', { method: 'POST', headers: { origin: 'http://localhost:5173', authorization: `Bearer session-${uid(6)}` }, body: JSON.stringify({ action: 'invite', employee_id: emp, email: 'local.link@example.com' }) }))
  assert.equal(r.status, 200); assert.equal(r.headers.get('access-control-allow-origin'), 'http://localhost:5173')
  assert.match(sent[0].text, /http:\/\/localhost:5173\/\?invite=[A-Za-z0-9_-]{40,}/)
+ // РБ-040: sent from the standalone Work entry → the link opens /robota/; any other value keeps the root path
+ const again = async entry => handler(new Request('https://fn.test/employee-access', { method: 'POST', headers: { origin: 'http://localhost:5173', authorization: `Bearer session-${uid(6)}` }, body: JSON.stringify({ action: 'resend', employee_id: emp, email: 'local.link@example.com', entry }) }))
+ assert.equal((await again('work')).status, 200)
+ assert.match(sent[1].text, /http:\/\/localhost:5173\/robota\/\?invite=[A-Za-z0-9_-]{40,}/)
+ assert.equal((await again('https://evil.example/')).status, 200)
+ assert.match(sent[2].text, /http:\/\/localhost:5173\/\?invite=[A-Za-z0-9_-]{40,}/)
 })

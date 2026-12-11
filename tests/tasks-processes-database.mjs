@@ -14,6 +14,10 @@ const rpc=(n,name,args='')=>sql(`${as(n)} SELECT public.${name}(${args});`).then
 let checks=0
 const eq=(a,b)=>{assert.deepEqual(a,b);checks++}
 const denied=async(p,pattern)=>{await assert.rejects(p,pattern);checks++}
+// Stage 3 (РБ-032): completion walks To do → In progress → Review → Done through the `status` command (the former one-click
+// `mark_completed` skipped steps). Process result / dependency rules apply to the same steps as before.
+const rank={backlog:1,todo:2,in_progress:3,review:4,completed:5}
+const finish=async(n,id)=>{for(const status of ['in_progress','review','completed']){const t=(await rpc(n,'tasks_details',id)).task;if(rank[t.status]>=rank[status])continue;await command(n,'status',{task_id:id,version:t.version,status})}}
 await sql(`CREATE DATABASE ${database}`,'postgres')
 try {
  await sql(`DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF; END $$;
@@ -85,12 +89,13 @@ try {
  eq((await rpc(6,'tasks_details',generated[0].id)).checklist.length,1)
  eq(await sql(`SELECT count(*) FROM public."Task_dependencies" WHERE task_id=${generated[1].id} AND depends_on_task_id=${generated[0].id}`),'1')
  const detail=await rpc(6,'tasks_details',generated[0].id)
- const check=await command(6,'checklist_toggle',{task_id:detail.task.id,version:detail.task.version,item_id:detail.checklist[0].id,completed:true})
- await command(6,'mark_completed',{task_id:detail.task.id,version:check.version,confirmed:true})
- await denied(command(6,'mark_completed',{task_id:generated[1].id,version:generated[1].version,confirmed:true}),/RESULT_REQUIRED/)
- await command(6,'result_save',{task_id:generated[1].id,version:generated[1].version,value:{text:'Completed result'}})
+ await command(6,'checklist_toggle',{task_id:detail.task.id,version:detail.task.version,item_id:detail.checklist[0].id,completed:true})
+ await finish(6,detail.task.id)
+ await denied(finish(6,generated[1].id),/RESULT_REQUIRED/)
+ // the refused Done leaves the step in review (steps up to it are legal): use the current version
+ await command(6,'result_save',{task_id:generated[1].id,version:(await rpc(6,'tasks_details',generated[1].id)).task.version,value:{text:'Completed result'}})
  let td=(await rpc(6,'tasks_details',generated[1].id)).task
- await command(6,'mark_completed',{task_id:td.id,version:td.version,confirmed:true})
+ await finish(6,td.id)
  eq((await rpc(1,'tasks_processes')).instances.find(i=>i.id===instance.instance_id).tasks.every(t=>t.status==='completed'),true)
  const v2=await asAdmin('process_version',{version_id:firstVersion}),newDef=structuredClone(def);newDef.name='Changed v2';newDef.stages[0].tasks[0].title='Changed title';
  await asAdmin('process_save',{version_id:v2.version_id,revision:1,definition:newDef});eq((await rpc(6,'tasks_details',generated[0].id)).task.title,'First')
@@ -101,11 +106,11 @@ try {
  const rows=JSON.parse(await sql(`SELECT jsonb_agg(t ORDER BY id) FROM public."Tasks"t WHERE source_namespace='process:${approval.instance_id}'`))
  await command(6,'result_save',{task_id:rows[0].id,version:rows[0].version,value:{}})
  td=(await rpc(6,'tasks_details',rows[0].id)).task
- await denied(command(6,'mark_completed',{task_id:td.id,version:td.version,confirmed:true}),/RESULT_APPROVAL_REQUIRED/)
+ await denied(finish(6,td.id),/RESULT_APPROVAL_REQUIRED/);td=(await rpc(6,'tasks_details',td.id)).task
  await denied(command(6,'result_approve',{task_id:td.id,version:td.version}),/TASKS_DENIED/)
  eq((await rpc(4,'tasks_result_inbox')).length,1)
  await command(4,'result_approve',{task_id:td.id,version:td.version});td=(await rpc(6,'tasks_details',td.id)).task
- await command(6,'mark_completed',{task_id:td.id,version:td.version,confirmed:true})
+ await finish(6,td.id)
  eq((await rpc(6,'tasks_details',rows[1].id)).task.planned_date,today)
  eq(await sql(`SELECT (deadline_at AT TIME ZONE '${testZone}')::date FROM public."Tasks" WHERE id=${rows[1].id}`),new Date(Date.parse(today+'T12:00Z')+14*86400000).toISOString().slice(0,10))
  // Required evidence cannot be replaced by an arbitrary URL or someone else's upload.
@@ -126,7 +131,7 @@ try {
  eq(evidenceVersion,evidenceTask.version+1)
  await command(6,'result_save',{task_id:evidenceTask.id,version:evidenceVersion,value:{file_id:fileId}})
  const evidenceReady=(await rpc(6,'tasks_details',evidenceTask.id)).task
- await command(6,'mark_completed',{task_id:evidenceReady.id,version:evidenceReady.version,confirmed:true})
+ await finish(6,evidenceReady.id)
  eq((await rpc(6,'tasks_details',evidenceTask.id)).task.status,'completed')
  eq(await sql(`${as(6)} SELECT count(*) FROM storage.objects WHERE name='${key}'`),'1')
  eq(await sql(`${as(8)} SELECT count(*) FROM storage.objects WHERE name='${key}'`),'0')
@@ -162,8 +167,8 @@ try {
  const wi=await asAdmin('process_launch',{version_id:w.version_id,starts_on:today,default_employee_id:6}),ws=() => rpc(1,'tasks_processes').then(d=>d.instances.find(i=>i.id===wi.instance_id).tasks)
  let wt=await ws();const last=wt.find(t=>t.step_key==='c');eq(last.blocked,true);eq(last.dependencies.length,2)
  eq(wt.find(t=>t.step_key==='a').step.raci,workspace.stages[0].tasks[0].raci)
- await denied(command(6,'mark_completed',{task_id:last.id,version:(await rpc(6,'tasks_details',last.id)).task.version,confirmed:true}),/DEPENDENCY/)
- for(const key of ['a','b']){const t=(await ws()).find(t=>t.step_key===key);await command(6,'mark_completed',{task_id:t.id,version:(await rpc(6,'tasks_details',t.id)).task.version,confirmed:true});if(key==='a')eq((await ws()).find(t=>t.id===last.id).blocked,true)}
+ await denied(finish(6,last.id),/DEPENDENCY/)
+ for(const key of ['a','b']){const t=(await ws()).find(t=>t.step_key===key);await finish(6,t.id);if(key==='a')eq((await ws()).find(t=>t.id===last.id).blocked,true)}
  eq((await ws()).find(t=>t.id===last.id).blocked,false)
  const nv=await asAdmin('process_version',{version_id:w.version_id});eq((await rpc(1,'tasks_processes')).versions.find(v=>v.id===nv.version_id).definition,workspace)
  eq((await ws()).length,3)
@@ -183,8 +188,8 @@ try {
  await asAdmin('process_save',{version_id:nv0.version_id,revision:1,definition:{...wd,name:'Changed future'}});eq((await wi0()).execution_snapshot,immutable);
  await denied(asAdmin('process_rate',{instance_id:wid,rating:4}),/PROCESS_NOT_FINISHED/);
  for(const key of [ta,tb,tc]){
-  const before=(await wi0()).tasks.find(t=>t.step_key===key);const detail=await rpc(6,'tasks_details',String(before.id));
-  await command(6,'mark_completed',{task_id:before.id,version:detail.task.version,confirmed:true});
+  const before=(await wi0()).tasks.find(t=>t.step_key===key);await rpc(6,'tasks_details',String(before.id));
+  await finish(6,before.id);
   if(key===ta)eq((await wi0()).tasks.find(t=>t.step_key===tc).blocked,true);
   if(key===tb)eq((await wi0()).tasks.find(t=>t.step_key===tc).blocked,false);
  }

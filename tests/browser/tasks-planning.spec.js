@@ -1,4 +1,8 @@
 import {test,expect} from '@playwright/test'
+// Stage 3 (РБ-041): the «Робота» and «Планування» pages are retired — their routes resolve to «Завдання», so these
+// page-level scenarios cannot be reached from the UI any more. The components, RPCs and data are kept (dependency
+// report: docs/implementation/stage3-audit.md §4); re-enable this file if the pages come back.
+test.skip(true, 'РБ-041: page retired (route disabled), component kept')
 const day=(base,n)=>new Date(Date.parse(base+'T12:00:00Z')+n*86400000).toISOString().slice(0,10)
 async function setup(page,{today='2026-10-02',paged=false}={}) {
  const uid='50000000-0000-4000-8000-000000000001'

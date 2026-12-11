@@ -20,6 +20,7 @@ test('real PostgreSQL: Plan 2 forward then complete reverse rollback restores th
  applyMigrations(before, { filter: f => f < '202611190001', skip: TEST_SHAPE })
  applyMigrations(after, { skip: TEST_SHAPE })
  assert.equal(after.value(`SELECT to_regclass('public."Recurring_templates"') IS NOT NULL`), 't')
+ for (const f of stage3Rollbacks()) after.sql(null, { file: join('supabase/rollback/stage3', f) }) // Stage 3 first
  for (const f of [...plan2].reverse()) after.sql(null, { file: join('supabase/rollback/plan2', f) })
  // every rollback that archives data left its archive table; they are the only expected difference
  const archives = after.value(`SELECT string_agg(relname,',' ORDER BY relname) FROM pg_class WHERE relnamespace='app_private'::regnamespace AND relname LIKE 'rollback\\_%' AND relkind='r'`).split(',')
@@ -72,3 +73,4 @@ test('real PostgreSQL: backup tool creates, checksums, restores and verifies; ta
 })
 function require_spawn() { return { spawn: (...a) => execSpawn(...a) } }
 import { spawn as execSpawn } from 'node:child_process'
+import { stage3Rollbacks } from './helpers/stage3.mjs'

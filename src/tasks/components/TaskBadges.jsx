@@ -2,34 +2,38 @@ import { tr } from "../../i18n/runtime";
 import TasksBadge from "./ui/TasksBadge";
 import TasksIcon from "./ui/TasksIcon";
 import { priorities, statuses } from "../labels.uk";
+import { canonicalStatus, SPECIAL } from "../statusModel";
 // Task-specific pills built on the shared TasksBadge: status (with overdue override), priority, category.
 const statusTone = {
+  backlog: "neutral",
+  todo: "blue",
+  in_progress: "amber",
+  review: "purple",
+  completed: "green",
+  on_hold: "pink",
+  cancelled: "gray",
   draft: "gray",
   pending_approval: "purple",
-  unplanned: "neutral",
-  planned: "blue",
-  in_progress: "amber",
-  paused: "amber",
-  completed: "green",
-  cancelled: "gray",
   blocked: "red",
 };
+// Special statuses (Призупинено / Скасовано) are drawn outlined so they never read as one of the five steps (РБ-032).
 export function StatusBadge({ status, overdue = false, deleted = false }) {
+  const code = canonicalStatus(status);
   if (deleted)
     return (
       <TasksBadge tone="gray" dot>
         {tr("Видалено")}
       </TasksBadge>
     );
-  if (overdue && !["completed", "cancelled"].includes(status))
+  if (overdue && !["completed", "cancelled", "on_hold", "backlog"].includes(code))
     return (
       <TasksBadge tone="red" dot>
         {tr("Прострочено")}
       </TasksBadge>
     );
   return (
-    <TasksBadge tone={statusTone[status] || "neutral"} dot>
-      {statuses[status] || status}
+    <TasksBadge tone={statusTone[code] || "neutral"} dot className={SPECIAL.includes(code) ? "task-status-special" : undefined}>
+      {statuses[code] || code}
     </TasksBadge>
   );
 }

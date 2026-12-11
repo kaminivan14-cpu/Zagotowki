@@ -119,7 +119,8 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
     rejected: tr("Непідтримуваний тип або розмір понад 20 МБ"),
   };
   return (
-    <div className="task-attachments">
+    // РБ-030: no attachments → one compact line «Вкладень поки немає — Додати файли»
+    <div className={`task-attachments ${!attachments.length && !queue.length && !error ? "is-empty" : ""}`.trim()}>
       {error && (
         <p role="alert" className="tk-inline-error">
           {error}

@@ -5,7 +5,7 @@ import TasksDialog from "./ui/TasksDialog";
 // TODO: Disabled — the legacy editor stylesheet (task-editor / editor-actions) broke the dialog header and footer
 // layout; the create dialog is styled by components/task-workspace.css only.
 // import "../workspace.css";
-import { priorities, categoryName } from "../labels.uk";
+import { priorities, categoryName, statuses } from "../labels.uk";
 import { localToInstant, addDays } from "../dateTime";
 import TasksRecurrenceRuleControl from "./ui/TasksRecurrenceRuleControl";
 import TasksTabs from "./ui/TasksTabs";
@@ -109,6 +109,7 @@ export default function TaskCreateDialog({
         description: f.get("description") || "",
         priority: f.get("priority"),
         category_id: f.get("category_id") ? Number(f.get("category_id")) : null,
+        ...(f.get("task_department_id") ? { task_department_id: Number(f.get("task_department_id")) } : {}),
         assigned_to_employee_id: Number(target),
         estimated_minutes: Number(estimate),
         checklist: checklist.map((x) => x.trim()).filter(Boolean),
@@ -138,6 +139,7 @@ export default function TaskCreateDialog({
             priority: f.get("priority"),
             estimated_minutes: Number(estimate),
             status: "backlog",
+            ...(f.get("task_department_id") ? { task_department_id: Number(f.get("task_department_id")) } : {}),
             ...(target ? { assigned_to_employee_id: Number(target) } : {}),
             ...(deadline ? { deadline_at: deadline } : {}),
             ...(parent ? { parent_task_id: parent.id } : {}),
@@ -153,6 +155,7 @@ export default function TaskCreateDialog({
             deadline_at: deadline,
             deadline_is_hard: false,
             planned_date: initialPlannedDate || null,
+            ...(f.get("task_department_id") ? { task_department_id: Number(f.get("task_department_id")) } : {}),
             ...(parent ? { parent_task_id: parent.id } : {}),
           };
       if (
@@ -472,6 +475,19 @@ export default function TaskCreateDialog({
                   ))}
                 </select>
               </TasksField>
+              {/* РБ-034: optional, empty by default; subtasks never inherit it */}
+              <TasksField label={tr("Відділ")}>
+                <select name="task_department_id" defaultValue="">
+                  <option value="">{tr("Не вказано")}</option>
+                  {(context.departments || [])
+                    .filter((d) => d.active !== false)
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                </select>
+              </TasksField>
               {type === "ordinary" && (
               <TasksField label={tr("Статус")}>
                 <select
@@ -483,8 +499,8 @@ export default function TaskCreateDialog({
                     if (next) setInterrupt(false);
                   }}
                 >
-                  <option value="new">{tr("Не заплановано")}</option>
-                  <option value="backlog">{tr("Backlog")}</option>
+                  <option value="new">{statuses.todo}</option>
+                  <option value="backlog">{statuses.backlog}</option>
                 </select>
               </TasksField>
               )}

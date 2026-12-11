@@ -44,7 +44,8 @@ export default function DescriptionEditor({ value, canEdit, busy, onSave }) {
       </div>
     );
   return (
-    <div className="task-description-view">
+    // РБ-030: an empty description is one compact line «Опис не додано — Додати опис»
+    <div className={`task-description-view ${value ? "" : "is-empty"}`.trim()}>
       {value ? (
         <p className="task-description">{value}</p>
       ) : (

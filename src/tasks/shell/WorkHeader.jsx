@@ -105,15 +105,17 @@ export default function WorkHeader({
               <TasksIcon name="settings" size={16} />
               <span>{tr("Налаштування")}</span>
             </button>
-            {/* РБ-020: the trash lists the caller's own deletions (Director / Administrator: all); the server filters. */}
+            {/* РБ-020 / РБ-036: the trash («Кошик») stays here, in the account menu; it lists the caller's own deletions
+                (Director / Administrator: all); the server filters. */}
             <button
               type="button"
-              className="tk-menu-item"
+              className={`tk-menu-item ${screen === "trash" ? "is-current" : ""}`.trim()}
+              aria-current={screen === "trash" ? "page" : undefined}
               data-popover-close
               onClick={() => onNavigate("trash")}
             >
               <TasksIcon name="trash" size={16} />
-              <span>{tr("Видалені завдання")}</span>
+              <span>{tr("Кошик")}</span>
             </button>
             <div className="tk-menu-sep" />
             {/* TODO: Disabled because «Модулі» is now a visible header button (TasksBackButton); kept for reference.

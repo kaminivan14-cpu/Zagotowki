@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { workDatabase, FIXTURE_FROM } from './helpers/work-db.mjs'
+import { completeTask } from './helpers/stage3.mjs'
 
 // Plan 2 Stage 3 (task2.md РБ-023 … РБ-025; У-012 … У-014, У-020; П-3, П-4) on the real migration chain in PGlite.
 // "Today" is pinned per test by replacing app_private.task_today() in this disposable database only.
@@ -26,7 +27,7 @@ test('example 1 «Daily із керівником»: Mon–Fri 11:00 — every w
  const expected = days('2026-11-23', '2026-12-23').filter(d => ![0, 6].includes(dow(d)))
  assert.deepEqual(got.map(x => x.d), expected); assert.equal(got.length, 23)
  assert.ok(got.every(x => new Date(x.deadline_at).toISOString().endsWith('T10:00:00.000Z')), 'CET: 11:00 Warsaw = 10:00 UTC')
- assert.ok(got.every(x => x.status === 'unplanned' && x.a === 5 && x.source_metadata.recurring.template_id === tpl.id))
+ assert.ok(got.every(x => x.status === 'todo' && x.a === 5 && x.source_metadata.recurring.template_id === tpl.id))
  // shown in the assignee's «Мої завдання» and counted there; no assignment notification, an «automatic» activity entry
  await h.as(5); const mine = await h.list({ view: 'my', show_closed: false, page_size: 50 })
  assert.equal(mine.views.my, 23); assert.ok(mine.items.every(x => x.recurring_template_id === tpl.id))
@@ -47,10 +48,10 @@ test('example 2 «Місячна перевірка звіту продаж»: f
  await h.today('2027-01-10'); assert.equal((await h.generate()).created, 0)
  await h.as(2); assert.ok((await h.list({ view: 'my', show_closed: false })).items.some(x => x.id === got[0].id), 'the open instance stays in the list')
  // completing it creates the next due one immediately (first Monday of February is within a month of 2027-01-10)
- await h.cmd('mark_completed', { task_id: got[0].id, version: (await h.fresh(got[0].id)).version, confirmed: true })
- got = await h.instances(tpl.id); assert.deepEqual(got.map(x => [x.d, x.status]), [['2026-12-07', 'completed'], ['2027-02-01', 'unplanned']])
+ await completeTask(h.cmd, got[0].id, (await h.fresh(got[0].id)).version)
+ got = await h.instances(tpl.id); assert.deepEqual(got.map(x => [x.d, x.status]), [['2026-12-07', 'completed'], ['2027-02-01', 'todo']])
  // completed early, the following one (1 March) is more than a month away: only the Recurring section shows it
- await h.as(2); await h.cmd('mark_completed', { task_id: got[1].id, version: (await h.fresh(got[1].id)).version, confirmed: true })
+ await h.as(2); await completeTask(h.cmd, got[1].id, (await h.fresh(got[1].id)).version)
  assert.equal((await h.instances(tpl.id)).length, 2)
  assert.equal((await h.rlist()).items.find(x => x.id === tpl.id).next_occurrence, '2027-03-01')
  await h.today('2027-02-01'); assert.equal((await h.generate()).created, 1); assert.equal((await h.instances(tpl.id)).at(-1).d, '2027-03-01')
@@ -101,7 +102,7 @@ test('РБ-025 / У-014: deactivation hides future incomplete instances everywhe
  const [weekly, monthly] = (await h.rdetails(root.id)).children
  let inst = await h.instances(root.id); assert.equal(inst.length, 31)
  // finish today's instance, then switch the employee-specific child off by itself
- await h.as(5); await h.cmd('mark_completed', { task_id: inst[0].id, version: (await h.fresh(inst[0].id)).version, confirmed: true })
+ await h.as(5); await completeTask(h.cmd, inst[0].id, (await h.fresh(inst[0].id)).version)
  await h.as(2); await h.cmd('recurring_set_active', { template_id: monthly.id, version: monthly.version, active: false })
  await h.as(2); const r1 = await h.cmd('recurring_set_active', { template_id: root.id, version: (await h.rdetails(root.id)).template.version, active: false })
  assert.ok(r1.affected_instances >= 30)
@@ -137,9 +138,9 @@ test('У-013: a template change reaches only future, incomplete, unedited instan
  await h.as(5); const d0 = await h.details(inst[0].id); assert.deepEqual(d0.checklist.map(c => c.text), ['Collect', 'Send'])
  // one completed by its assignee (after its copied subtask), one edited by hand
  const kid0 = (await h.sql('SELECT id,version FROM public."Tasks" WHERE parent_task_id=$1', [inst[0].id]))[0]
- await h.as(5); await h.cmd('mark_completed', { task_id: kid0.id, version: kid0.version, confirmed: true })
+ await h.as(5); await completeTask(h.cmd, kid0.id, kid0.version)
  for (const item of d0.checklist) { await h.as(5); await h.cmd('checklist_toggle', { task_id: inst[0].id, version: (await h.fresh(inst[0].id)).version, item_id: item.id, completed: true }) }
- await h.as(5); await h.cmd('mark_completed', { task_id: inst[0].id, version: (await h.fresh(inst[0].id)).version, confirmed: true })
+ await h.as(5); await completeTask(h.cmd, inst[0].id, (await h.fresh(inst[0].id)).version)
  await h.as(2); await h.cmd('update', { task_id: inst[1].id, version: (await h.fresh(inst[1].id)).version, title: 'Edited by hand' })
  await h.as(2); const cur = (await h.rdetails(tpl.id)).template
  const r = await h.cmd('recurring_update', { template_id: tpl.id, version: cur.version, assigned_to_employee_id: 2, title: 'Weekly report v2', checklist: ['Collect', 'Check', 'Send'] })
@@ -154,7 +155,7 @@ test('У-013: a template change reaches only future, incomplete, unedited instan
  await h.as(2); const v2 = (await h.rdetails(tpl.id)).template.version
  await h.cmd('recurring_update', { template_id: tpl.id, version: v2, recurrence: rule({ frequency: 'weekly', days_of_week: [1], starts_on: '2026-11-23', time: '09:30' }) })
  inst = await h.instances(tpl.id)
- const future = inst.filter(x => x.status === 'unplanned' && !x.recurring_edited)
+ const future = inst.filter(x => x.status === 'todo' && !x.recurring_edited)
  assert.ok(future.length > 0 && future.every(x => dow(x.d) === 1 && new Date(x.deadline_at).toISOString().endsWith('T08:30:00.000Z')))
  assert.ok(inst.some(x => x.title === 'Edited by hand'))
  assert.ok((await h.instances(tpl.id, { all: true })).some(x => x.source_metadata.recurring.hidden === 'rule_changed'))
@@ -214,7 +215,7 @@ test('РБ-020 for templates and rights: delete hides future incomplete instance
  const h = await rdb(); t.after(() => h.db.close()); await h.today('2026-11-23'); await h.as(2)
  const tpl = await h.cmd('recurring_create', { template: { title: 'Owned by two', assigned_to_employee_id: 5, recurrence: rule({ frequency: 'daily', starts_on: '2026-11-23' }) } })
  const first = (await h.instances(tpl.id))[0]
- await h.as(5); await h.cmd('mark_completed', { task_id: first.id, version: (await h.fresh(first.id)).version, confirmed: true })
+ await h.as(5); await completeTask(h.cmd, first.id, (await h.fresh(first.id)).version)
  // the assignee may read but neither edit nor delete; an unrelated employee cannot even read
  const v = (await h.rdetails(tpl.id)).template.version
  assert.deepEqual((await h.rdetails(tpl.id)).permissions, { edit: false, delete: false })

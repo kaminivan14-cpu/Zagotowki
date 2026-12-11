@@ -42,8 +42,10 @@ const initial = {
   // РБ-018: multi-select (arrays); the server applies OR inside a filter and AND between filters.
   statuses: [],
   priorities: [],
-  assignee: "",
-  category: "",
+  // РБ-033: multi-select with «Не вказано» ("none"); OR inside one filter, AND between filters
+  assignees: [],
+  categories: [],
+  departments: [],
   deadline_from: "",
   deadline_to: "",
   sort: "deadline",
@@ -102,6 +104,7 @@ export default function TaskListScreen({
   onCreate,
   run,
   busy,
+  onDeleted,
 }) {
   const [query, setQuery] = useState(() => {
       // Only values the list itself can produce are restored (anything else would fail with INVALID_QUERY).
@@ -124,6 +127,10 @@ export default function TaskListScreen({
     [filters, setFilters] = useState(false),
     [compact, setCompact] = useState(
       () => readPrefs(context.employee_id).compact === true,
+    ),
+    // РБ-034: optional «Відділ» column, switched in «Вид» (kept for the browser session)
+    [showDepartment, setShowDepartment] = useState(
+      () => readPrefs(context.employee_id).department === true,
     ),
     [expanded, setExpanded] = useState(() => new Set()),
     [selected, setSelected] = useState([]),
@@ -154,6 +161,7 @@ export default function TaskListScreen({
       sort: query.sort,
       dir: query.dir,
       compact,
+      department: showDepartment,
     });
   }, [
     context.employee_id,
@@ -162,6 +170,7 @@ export default function TaskListScreen({
     query.sort,
     query.dir,
     compact,
+    showDepartment,
   ]);
 
   useEffect(() => {
@@ -171,8 +180,10 @@ export default function TaskListScreen({
         setLoading(true);
         setError("");
         const send = (q) => read("tasks_list", { p_query: q });
-        const wire = { ...query, show_closed: showClosed },
-          v1 = v1ListQuery(wire);
+        const wire = { ...query, show_closed: showClosed };
+        // empty Stage 3 filters are not sent: a server without them keeps the full current contract
+        for (const key of ["assignees", "categories", "departments"]) if (!wire[key]?.length) delete wire[key];
+        const v1 = v1ListQuery(wire);
         if (alive) setLossy(v1Ref.current && v1.lossy);
         return send(
           legacyRef.current
@@ -271,6 +282,13 @@ export default function TaskListScreen({
       context.capabilities.includes("tasks.create.self") ||
       context.capabilities.includes("tasks.assign");
   const parents = parentIds(items);
+  // РБ-032: the status of a row is changed in place (no «Розпочати» / «Запланувати» step); a refusal is explained in
+  // the row's own status panel
+  const changeStatus = async (t, status, reason) => {
+    let failure = null;
+    const ok = await run("status", { task_id: t.id, version: t.version, status, ...(reason ? { reason } : {}) }, { onError: (e) => (failure = e) });
+    return ok ? null : failure || new Error("PENDING_OPERATION");
+  };
   // РБ-020 / У-010: author, Director or Administrator (tasks.delete.any). Mirrors the server rule; the server decides.
   const canDelete = (t) =>
     t.created_by_employee_id === context.employee_id ||
@@ -412,6 +430,14 @@ export default function TaskListScreen({
               />
               {tr("Компактні рядки")}
             </label>
+            <label className="tk-check">
+              <input
+                type="checkbox"
+                checked={showDepartment}
+                onChange={(e) => setShowDepartment(e.target.checked)}
+              />
+              {tr("Стовпець «Відділ»")}
+            </label>
             <div className="tk-divider" />
             <div className="tk-stack">
               <TasksButton
@@ -529,6 +555,7 @@ export default function TaskListScreen({
             set={set}
             assignees={data?.assignees || []}
             categories={categories}
+            departments={data?.departments || []}
             onReset={() =>
               setQuery((q) => ({
                 ...initial,
@@ -544,6 +571,7 @@ export default function TaskListScreen({
           query={query}
           assignees={data?.assignees || []}
           categories={categories}
+          departments={data?.departments || []}
           onClear={(key) => set(key, emptyFilterValue(key))}
           onClearAll={() =>
             setQuery((q) => ({
@@ -688,6 +716,8 @@ export default function TaskListScreen({
               compact={compact}
               canCreate={canCreate}
               canDelete={canDelete}
+              showDepartment={showDepartment}
+              onStatus={changeStatus}
             />
             <TasksPagination
               page={query.page}
@@ -721,7 +751,10 @@ export default function TaskListScreen({
           run={run}
           busy={busy}
           onCancel={() => setDeleting(null)}
-          onDone={() => setDeleting(null)}
+          onDone={(result) => {
+            setDeleting(null);
+            onDeleted?.(result);
+          }}
         />
       )}
       {bulkDeleting && (

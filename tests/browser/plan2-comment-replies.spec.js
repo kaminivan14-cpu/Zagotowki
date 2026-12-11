@@ -81,7 +81,8 @@ test('РБ-021 a server without replies (no can_reply) offers no «Відпов�
  await expect(d.getByRole('button', { name: /^Відповісти/ })).toHaveCount(0)
 })
 
-test('РБ-021 «Робота»: an assignee without edit rights replies to any comment right from the work screen', async ({ page }) => {
+// Retired by Stage 3 (РБ-041): the «Робота» page is no longer routed; replies in the task card are covered above.
+test.skip('РБ-021 «Робота»: an assignee without edit rights replies to any comment right from the work screen (retired page)', async ({ page }) => {
  const task = { id: 5, title: 'Завдання з чек-листом', status: 'planned', priority: 'medium', urgency: 'normal', estimated_minutes: 30, actual_minutes: 0, deadline_at: '2030-10-20T15:00:00Z', assigned_to_employee_id: 6, created_by_employee_id: 8, version: 3 }
  const { commands } = await setup(page, {
   // an open work session (worktime) shows the next task with its comments on the «Робота» screen

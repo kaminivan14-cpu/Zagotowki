@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { workDatabase, titles } from './helpers/work-db.mjs'
+import { completeTask } from './helpers/stage3.mjs'
 
 // Plan 2 Stage 1 (task2.md РБ-015 … РБ-019, РБ-021, РБ-026) on the real migration chain in PGlite.
 
@@ -138,10 +139,10 @@ test('РБ-026 Backlog: optional assignee/deadline, never overdue, blocks the pa
  assert.equal((await list({ view: 'all', show_closed: false, tab: 'overdue' })).items.length, 0)
  // blocks parent completion (У-003) and counts as unfinished progress
  assert.deepEqual(r.items.find(x => x.id === parent.id).progress, { total: 1, done: 0, percent: 0 })
- await assert.rejects(cmd('mark_completed', { task_id: parent.id, version: parent.version, confirmed: true }), /SUBTASKS_INCOMPLETE/)
+ await assert.rejects(completeTask(cmd, parent.id, parent.version), /SUBTASKS_INCOMPLETE/)
  // work actions are refused while in Backlog
  await assert.rejects(cmd('plan', { task_id: idea.id, version: idea.version, planned_date: '2030-01-01', reason: 'x' }), /BACKLOG_STATE/)
- await assert.rejects(cmd('mark_completed', { task_id: idea.id, version: idea.version, confirmed: true }), /BACKLOG_STATE/)
+ await assert.rejects(completeTask(cmd, idea.id, idea.version), /STATUS_SKIP/) // Stage 3: Backlog → Done skips steps
  // leaving Backlog needs an assignee and a deadline
  await assert.rejects(cmd('set_backlog', { task_id: idea.id, version: idea.version, backlog: false }), /BACKLOG_ASSIGNEE_REQUIRED/)
  await assert.rejects(cmd('set_backlog', { task_id: idea.id, version: idea.version, backlog: false, assigned_to_employee_id: 5 }), /BACKLOG_DEADLINE_REQUIRED/)
@@ -149,10 +150,10 @@ test('РБ-026 Backlog: optional assignee/deadline, never overdue, blocks the pa
  const assigned = await cmd('assign', { task_id: idea.id, version: idea.version, assigned_to_employee_id: 5 })
  assert.equal(assigned.status, 'backlog'); assert.equal(assigned.assigned_to_employee_id, 5)
  const moved = await cmd('set_backlog', { task_id: idea.id, version: assigned.version, backlog: false, deadline_at: '2030-01-01T10:00:00Z' })
- assert.equal(moved.status, 'unplanned'); assert.equal(moved.estimated_minutes, 30)
+ assert.equal(moved.status, 'todo'); assert.equal(moved.estimated_minutes, 30)
  const back = await cmd('set_backlog', { task_id: idea.id, version: moved.version, backlog: true })
  assert.equal(back.status, 'backlog')
- assert.ok((await details(idea.id)).events.some(e => e.event_type === 'TASK_UPDATED' && e.metadata.before.status === 'backlog' && e.metadata.after.status === 'unplanned'))
+ assert.ok((await details(idea.id)).events.some(e => e.event_type === 'TASK_UPDATED' && e.metadata.before.status === 'backlog' && e.metadata.after.status === 'todo'))
  // an unassigned Backlog task is visible to someone with read scope over its author, invisible to others
  await as(1); await assert.rejects(details(child.id), /TASKS_DENIED/)
  await as(6); assert.equal((await details(child.id)).task.status, 'backlog')
@@ -165,7 +166,7 @@ test('РБ-017/РБ-018/РБ-019: Show closed, multi-select filters with the min
  const { db, as, cmd, list } = await workDatabase(); t.after(() => db.close()); await as(2)
  const root = await cmd('create', { title: 'Root', priority: 'low', assigned_to_employee_id: 2 })
  const done = await cmd('create', { title: 'Closed child', priority: 'high', parent_task_id: root.id, assigned_to_employee_id: 2 })
- await cmd('mark_completed', { task_id: done.id, version: done.version, confirmed: true })
+ await completeTask(cmd, done.id, done.version)
  const crit = await cmd('create', { title: 'Critical child', priority: 'critical', parent_task_id: root.id, assigned_to_employee_id: 5 })
  const deep = await cmd('create', { title: 'Deep high', priority: 'high', parent_task_id: crit.id, assigned_to_employee_id: 2 })
  await cmd('create', { title: 'Medium other', priority: 'medium', assigned_to_employee_id: 2 })

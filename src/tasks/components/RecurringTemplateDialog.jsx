@@ -81,6 +81,8 @@ export default function RecurringTemplateDialog({ id, context, people, run, busy
       recurrence: draft.recurrence || null,
     };
     if ((draft.assigned_to_employee_id ?? null) !== (t.assigned_to_employee_id ?? null)) args.assigned_to_employee_id = draft.assigned_to_employee_id ?? null;
+    // РБ-034: the template department reaches future unedited «До виконання» instances (server rule)
+    if ((draft.task_department_id ?? null) !== (t.task_department_id ?? null)) args.task_department_id = draft.task_department_id ?? null;
     await run("recurring_update", args);
   }
   return (
@@ -155,6 +157,23 @@ export default function RecurringTemplateDialog({ id, context, people, run, busy
                         {categoryName(c.id, context.categories)}
                       </option>
                     ))}
+                  </select>
+                </TasksField>
+                <TasksField label={tr("Відділ")}>
+                  <select
+                    value={draft.task_department_id ?? ""}
+                    disabled={!canEdit}
+                    onChange={(e) => setDraft({ ...draft, task_department_id: e.target.value ? Number(e.target.value) : null })}
+                  >
+                    <option value="">{tr("Не вказано")}</option>
+                    {(context.departments || [])
+                      .filter((dep) => dep.active !== false || dep.id === t.task_department_id)
+                      .map((dep) => (
+                        <option key={dep.id} value={dep.id} disabled={dep.active === false}>
+                          {dep.name}
+                          {dep.active === false ? ` ${tr("(архів)")}` : ""}
+                        </option>
+                      ))}
                   </select>
                 </TasksField>
                 <TasksField label={tr("Орієнтовний час, хв")}>

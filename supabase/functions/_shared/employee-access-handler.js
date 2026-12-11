@@ -212,6 +212,8 @@ export function employeeAccessHandler({
         });
         // the link opens the app the administrator is using (primary origin or an allowed additional one)
         const link = new URL(appOrigin === origin ? appUrl : `${appOrigin}/`);
+        // РБ-040: an invitation sent from the standalone Work entry opens that entry (fixed path, never caller-supplied)
+        if (body.entry === "work") link.pathname = "/robota/";
         link.searchParams.set("invite", token);
         const until = new Date(inv.expires_at).toLocaleString("uk-UA", {
           timeZone: env("COMPANY_TIMEZONE") || "Europe/Warsaw",

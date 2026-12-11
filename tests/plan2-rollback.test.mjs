@@ -4,6 +4,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { auditDatabase } from './helpers/audit-db.mjs'
 import { catalog } from './helpers/catalog.mjs'
 import { workDatabase } from './helpers/work-db.mjs'
+import { STAGE3_FIRST, stage3Rollbacks, rollbackSql, rollbackStage3 } from './helpers/stage3.mjs'
 
 // Every Plan 2 migration has a rollback (supabase/rollback/plan2/<id>_rollback.sql). Verified on disposable PGlite
 // copies of the full migration chain: (chain up to M) + rollback(M) must equal (chain before M), catalog-wide.
@@ -12,7 +13,7 @@ const rollbacks = (await readdir(dir)).filter(f => /^\d{12}_rollback\.sql$/.test
 const migrations = (await readdir('supabase/migrations')).filter(f => f.endsWith('.sql'))
 
 test('every Plan 2 migration has exactly one rollback file and vice versa', () => {
- const plan2 = migrations.filter(f => f >= '202611190001').map(f => f.slice(0, 12)).sort()
+ const plan2 = migrations.filter(f => f >= '202611190001' && f < STAGE3_FIRST).map(f => f.slice(0, 12)).sort()
  assert.deepEqual(rollbacks.map(f => f.slice(0, 12)), plan2)
 })
 
@@ -23,6 +24,7 @@ for (const file of rollbacks) {
   const expected = await catalog(before)
   // later Plan 2 migrations are rolled back first, newest first, exactly as the README prescribes
   const after = await auditDatabase(); t.after(() => after.close())
+  await rollbackStage3(after) // Stage 3 sits on top of Plan 2: undone first
   for (const r of [...rollbacks].reverse().filter(r => r.slice(0, 12) >= id)) await after.exec(await readFile(`${dir}/${r}`, 'utf8'))
   const actual = await catalog(after)
   for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], `${id}: ${key} differs after rollback`)
@@ -32,6 +34,7 @@ for (const file of rollbacks) {
 test('rollback 202611190001 refuses while Backlog tasks exist and changes nothing', async t => {
  const { db, as, cmd } = await workDatabase(); t.after(() => db.close())
  const sql = await readFile(`${dir}/202611190001_rollback.sql`, 'utf8')
+ await rollbackStage3(db)
  for (const r of [...rollbacks].reverse().filter(r => r.slice(0, 12) > '202611190001')) await db.exec(await readFile(`${dir}/${r}`, 'utf8'))
  await as(2); await cmd('create', { title: 'Idea', status: 'backlog' }); await db.exec('RESET ROLE')
  const snapshot = await catalog(db)
@@ -43,6 +46,7 @@ test('rollback 202611190001 refuses while Backlog tasks exist and changes nothin
 
 test('rollback 202611190001 archives comment edits/tombstones before dropping the overlay table', async t => {
  const { db, as, cmd, details } = await workDatabase(); t.after(() => db.close())
+ await rollbackStage3(db)
  for (const r of [...rollbacks].reverse().filter(r => r.slice(0, 12) > '202611190001')) await db.exec(await readFile(`${dir}/${r}`, 'utf8'))
  await as(2); const task = await cmd('create', { title: 'Talk' }); const c = await cmd('comment', { task_id: task.id, version: task.version, text: 'Hello' })
  const ev = (await details(task.id)).events.find(e => e.event_type === 'COMMENT_ADDED')
@@ -53,3 +57,20 @@ test('rollback 202611190001 archives comment edits/tombstones before dropping th
  // the previous read path works again on the same data
  await as(2); assert.equal((await details(task.id)).events.find(e => e.id === ev.id).metadata.text, 'Hello')
 })
+
+// Stage 3 (supabase/rollback/stage3): every migration has exactly one rollback; (chain up to M) + rollbacks newest first
+// down to M = (chain before M), catalog-wide.
+test('every Stage 3 migration has exactly one rollback file and vice versa', () => {
+ assert.deepEqual(stage3Rollbacks().map(f => f.slice(0, 12)).sort(), migrations.filter(f => f >= STAGE3_FIRST).map(f => f.slice(0, 12)).sort())
+})
+for (const file of stage3Rollbacks()) {
+ const id = file.slice(0, 12)
+ test(`Stage 3 rollback ${id} restores the exact previous catalog`, async t => {
+  const before = await auditDatabase({ migrations: f => f < id }); t.after(() => before.close())
+  const expected = await catalog(before)
+  const after = await auditDatabase(); t.after(() => after.close())
+  for (const r of stage3Rollbacks().filter(r => r.slice(0, 12) >= id)) await after.exec(rollbackSql(r))
+  const actual = await catalog(after)
+  for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], `${id}: ${key} differs after rollback`)
+ })
+}

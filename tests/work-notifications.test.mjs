@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { auditDatabase, uid } from './helpers/audit-db.mjs'
+import { completeTask } from './helpers/stage3.mjs'
 
 // Notification lifecycle (РБ-013, D-52): which real actions notify whom. Employees: 2 = manager ("A"),
 // 5 = report ("B"), 6 = second report, 1 = unrelated. Notifications are created only by app_private.task_notify,
@@ -17,7 +18,7 @@ async function db2(){
  const ver=async id=>{await db.exec('RESET ROLE');try{return (await db.query('SELECT version FROM public."Tasks" WHERE id=$1',[id])).rows[0].version}finally{}}
  const sql=async(q,p=[])=>{await db.exec('RESET ROLE');return (await db.query(q,p)).rows}
  // recipients of the newest event of a type on a task
- const to=async(taskId,type)=>(await sql(`SELECT n.recipient_employee_id r FROM public."Task_notifications" n WHERE n.event_id=(SELECT max(id) FROM public."Task_events" WHERE task_id=$1 AND event_type=$2) ORDER BY 1`,[taskId,type])).map(x=>Number(x.r))
+ const to=async(taskId,type)=>(await sql(`SELECT n.recipient_employee_id r FROM public."Task_notifications" n WHERE n.event_id=(SELECT max(id) FROM public."Task_events" WHERE task_id=$1 AND (event_type=$2 OR (event_type='TASK_STATUS_CHANGED' AND $2='TASK_COMPLETED' AND metadata->>'to'='completed'))) ORDER BY 1`,[taskId,type])).map(x=>Number(x.r))
  const inbox=async(n,filter='all')=>{await as(n);return (await db.query('SELECT public.tasks_notifications($1) v',[filter])).rows[0].v}
  const unread=async n=>{await as(n);return (await db.query('SELECT public.tasks_notifications_unread() v')).rows[0].v}
  return {db,as,cmd,ver,sql,to,inbox,unread}
@@ -58,7 +59,7 @@ test('two accounts: create, update, comment, completion, parent change, delete a
  await as(2);const own=await cmd('create',{title:'A part under B task',parent_task_id:task.id})
  assert.deepEqual((await sql(`SELECT recipient_employee_id r,task_id,kind FROM public."Task_notifications" WHERE event_id=(SELECT max(id) FROM public."Task_events" WHERE task_id=$1 AND event_type='TASK_CREATED')`,[own.id])).map(x=>[Number(x.r),Number(x.task_id),x.kind]),[[5,task.id,'PROGRESS_CHANGED']])
  // B completes the subtask -> A (author of the child): TASK_COMPLETED; parent progress -> A (author of the parent)
- await as(5);await cmd('mark_completed',{task_id:child.id,version:await ver(child.id),confirmed:true})
+ await as(5);await completeTask(cmd, child.id, await ver(child.id))
  assert.deepEqual(await to(child.id,'TASK_COMPLETED'),[2])
  // A moves a task under B's task -> B (assignee of the moved task): TASK_PARENT_CHANGED
  await as(2);const loose=await cmd('create',{title:'Loose task',assigned_to_employee_id:5})

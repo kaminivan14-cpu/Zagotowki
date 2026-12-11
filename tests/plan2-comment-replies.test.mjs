@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { workDatabase, FIXTURE_FROM } from './helpers/work-db.mjs'
+import { completeTask } from './helpers/stage3.mjs'
 
 // РБ-021 (202611280001): replies to comments, and deleting a comment that has replies, on the real migration chain.
 // 2 = manager (task author), 5 = specialist reporting to 2 (assignee), 4 = director (2 reports to 4), 6 = administrator,
@@ -61,7 +62,7 @@ test('РБ-021 replies: saved with their thread, rendered with the parent, notif
  // a reply is allowed on a completed task (like comments) and refused on a trashed one
  await h.as(2); const done = await h.cmd('create', { title: 'Готове', assigned_to_employee_id: 2 })
  let cur = await h.cmd('comment', { task_id: done.id, version: done.version, text: 'Підсумок' })
- cur = await h.cmd('mark_completed', { task_id: done.id, version: cur.version, confirmed: true })
+ cur = await completeTask(h.cmd, done.id, cur.version)
  const summary = comments(await h.details(done.id))[0]
  cur = await h.cmd('comment', { task_id: done.id, version: cur.version, text: 'Прийнято', reply_to: summary.id })
  await h.cmd('delete', { task_id: done.id, version: cur.version })
@@ -91,7 +92,7 @@ test('РБ-021 every user who may read the task replies to any comment (own, som
  assert.equal(all.filter(c => c.metadata.reply_to === parent.id).length, 1 + readers.length * 3, 'every reply joined the thread')
  assert.deepEqual([...new Set(all.filter(c => c.metadata.reply_to).map(c => c.actor.id))].sort(), [2, 4, 5, 6, 7, 8])
  // a completed task still takes replies; a user who cannot read the task is refused
- await h.as(5); await h.cmd('mark_completed', { task_id: task.id, version: await version(h, task.id), confirmed: true }) // the assignee completes
+ await h.as(5); await completeTask(h.cmd, task.id, await version(h, task.id)) // the assignee completes
  assert.equal((await h.details(task.id)).task.status, 'completed')
  await h.as(4); await h.cmd('comment', { task_id: task.id, version: await version(h, task.id), text: 'Після завершення', reply_to: parent.id })
  assert.equal(comments(await h.details(task.id)).at(-1).metadata.reply_to, parent.id)
