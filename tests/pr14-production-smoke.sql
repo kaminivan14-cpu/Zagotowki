@@ -21,8 +21,10 @@ BEGIN
  PERFORM set_config('request.jwt.claim.sub','26140000-0000-4000-8000-000000000002',true);
  SET LOCAL ROLE authenticated;
  result:=public.tasks_list('{}'::jsonb);
- IF (result->>'total')::integer<>1 OR result->'items'->0->>'title'<>'PR14 SMOKE TASK' OR jsonb_array_length(result->'items'->0->'checklist')<>1 THEN RAISE EXCEPTION 'TASK_LIST_SCOPE_FAILED';END IF;
- IF jsonb_array_length(public.tasks_list())<>1 THEN RAISE EXCEPTION 'LEGACY_TASK_LIST_FAILED';END IF;
+ -- Stage 3 (РБ-039): the step sits under the process root, which the worker sees as context (one top-level row)
+ IF (result->>'total')::integer<>1 OR NOT EXISTS(SELECT FROM jsonb_array_elements(result->'items') x WHERE x->>'title'='PR14 SMOKE TASK' AND (x->>'match')::boolean AND jsonb_array_length(x->'checklist')=1) THEN RAISE EXCEPTION 'TASK_LIST_SCOPE_FAILED';END IF;
+ -- the legacy flat list returns every readable task: the step and its process root (minimal context, РБ-039)
+ IF jsonb_array_length(public.tasks_list())<>2 OR NOT EXISTS(SELECT FROM jsonb_array_elements(public.tasks_list()) x WHERE x->>'title'='PR14 SMOKE TASK') THEN RAISE EXCEPTION 'LEGACY_TASK_LIST_FAILED';END IF;
  RESET ROLE;
 END $smoke$;
 SELECT 'PR14_POSITION_LAUNCH_AND_TASK_SCOPE_PASS' result;

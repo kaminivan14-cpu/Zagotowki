@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { auditDatabase, uid } from './helpers/audit-db.mjs'
+import { completeTask } from './helpers/stage3.mjs'
 
 // Work module finalisation: agreed deletion policy (D-1), reassignment notification recipients (D-14)
 // and attachment rules for documents (RB-014). Employees: 2 = manager; 5 and 6 report to 2; 1 = unrelated.
@@ -113,17 +114,17 @@ test('attachments: Word, Excel and PDF documents, type and size validation, acce
 test('status changes are written to the activity log with old and new values; reading notifications keeps the log',async t=>{
  const {db,as,cmd,details,sql}=await workDatabase();t.after(()=>db.close())
  await as(2);const task=await cmd('create',{title:'Status journal',assigned_to_employee_id:5}),other=await cmd('create',{title:'To cancel',assigned_to_employee_id:5})
- await as(5);await cmd('mark_completed',{task_id:task.id,version:task.version,confirmed:true})
+ await as(5);await completeTask(cmd, task.id, task.version)
  let d=await details(task.id);const done=d.events.at(-1)
- assert.equal(done.event_type,'TASK_COMPLETED');assert.equal(done.actor.name,'Synthetic five');assert.equal(done.metadata.before.status,'unplanned');assert.equal(d.task.status,'completed')
+ assert.equal(done.event_type,'TASK_STATUS_CHANGED');assert.equal(done.metadata.to,'completed');assert.equal(done.actor.name,'Synthetic five');assert.equal(done.metadata.before.status,'review');assert.equal(d.task.status,'completed')
  await as(2);await cmd('cancel',{task_id:other.id,version:other.version})
- const c=(await details(other.id)).events.at(-1);assert.equal(c.event_type,'TASK_CANCELLED');assert.equal(c.metadata.before.status,'unplanned')
+ const c=(await details(other.id)).events.at(-1);assert.equal(c.event_type,'TASK_CANCELLED');assert.equal(c.metadata.before.status,'todo')
  const before=(await sql('SELECT count(*)::int c FROM public."Task_events" WHERE task_id=$1',[task.id]))[0].c
  await as(2);const inbox=(await db.query('SELECT public.tasks_notifications($1) v',['unread'])).rows[0].v
  assert.ok(inbox.items.some(n=>n.kind==='TASK_COMPLETED'&&n.task.id===task.id))
  await cmd('notifications_read_all',{before_id:inbox.latest_id})
  assert.equal((await sql('SELECT count(*)::int c FROM public."Task_events" WHERE task_id=$1',[task.id]))[0].c,before,'marking notifications read never touches the activity log')
- await as(2);assert.equal((await details(task.id)).events.at(-1).event_type,'TASK_COMPLETED')
+ await as(2);const last=(await details(task.id)).events.at(-1);assert.equal(last.event_type,'TASK_STATUS_CHANGED');assert.equal(last.metadata.to,'completed')
 })
 
 test('five-level hierarchy: parent links, quick-create defaults, list tree, chain filter, progress and reparenting',async t=>{

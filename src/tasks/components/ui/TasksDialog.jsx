@@ -44,7 +44,8 @@ export default function TasksDialog({
         <p role="alert" className={plain ? "tasks-dialog-alert" : undefined}>
           {feedback.error}
         </p>
-        {feedback.error && (
+        {/* РБ-031: retry only for technical failures; a refused business rule is explained, not retried */}
+        {feedback.error && feedback.retryable !== false && (
           <TasksButton
             disabled={feedback.busy}
             type="button"

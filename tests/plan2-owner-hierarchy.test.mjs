@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { workDatabase } from './helpers/work-db.mjs'
 import { auditDatabase, uid } from './helpers/audit-db.mjs'
+import { rollbackStage3 } from './helpers/stage3.mjs'
 
 // P-6 (202611190008): OWNER > ADMINISTRATOR > every other role — effective permissions and every account path.
 // Fixture: 1 specialist (loc 1), 2 manager (loc 2), 4 director, 5 specialist, 6 administrator, 7 owner, 8 expert.
@@ -112,6 +113,7 @@ test('P-6: legacy production-plan functions treat the owner like the administrat
 test('P-6 rollback restores the exact permission rows and function bodies', async t => {
  const before = await auditDatabase({ migrations: f => f < '202611190008' }); t.after(() => before.close())
  const after = await auditDatabase(); t.after(() => after.close())
+ await rollbackStage3(after)
  // later Plan 2 migrations are rolled back first, newest first (supabase/rollback/plan2/README.md)
  const later = (await readdir('supabase/rollback/plan2')).filter(f => /^\d{12}_rollback\.sql$/.test(f) && f.slice(0, 12) > '202611190008').sort().reverse()
  for (const f of later) await after.exec(await readFile(`supabase/rollback/plan2/${f}`, 'utf8'))

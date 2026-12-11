@@ -289,6 +289,10 @@
 .task-subtask-progress {
   display: inline-flex;
 }
+/* D-106: the subtask's status selector keeps its size in the row */
+.task-subtask > .task-status-control {
+  flex: none;
+}
 .task-subtask-deadline {
   white-space: nowrap;
 }
@@ -1484,5 +1488,116 @@
   }
   .tasks-app .task-workspace-head .task-complete-confirm {
     width: 100%;
+  }
+}
+/* ── Stage 3, РБ-030: compact header ──────────────────────────────────────────────────────────────────────────────
+   Row 1: crumbs (if any) · #id + title · actions on the right; row 2: status chip, priority, category, warning.
+   Confirmations and errors float (status panel, .task-header-error): the header never changes its height. */
+.task-workspace-head {
+  padding-top: 12px;
+  padding-bottom: 10px;
+  gap: 6px;
+}
+.task-workspace-titlebar {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px 12px;
+}
+.task-workspace-titlebar .task-crumbs {
+  flex: 0 1 auto;
+  max-width: 34%;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.tasks-app .task-workspace-title {
+  font-size: 20px;
+  flex: 1 1 auto;
+}
+.tasks-app .task-workspace-title .task-title-id {
+  flex: none;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--tk-text-3);
+}
+.tasks-app .task-workspace-title .task-title-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-workspace-actions {
+  position: relative;
+  align-items: center;
+  flex: none;
+}
+.task-header-error {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(420px, 80vw);
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--tk-danger);
+  border-radius: var(--tk-radius-sm);
+  background: var(--tk-danger-soft);
+  color: var(--tk-danger);
+  font-size: 13px;
+  box-shadow: var(--tk-shadow-lg);
+}
+.task-workspace-badges {
+  gap: 6px;
+}
+.task-workspace-badges .tk-btn.task-subtasks-warning {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.task-workspace-badges .tk-btn.task-subtasks-warning:hover .tk-badge {
+  text-decoration: underline;
+}
+.task-workspace-body {
+  padding-top: 12px;
+}
+/* РБ-030: empty description / subtasks / attachments are one line with their action */
+.task-description-view.is-empty,
+.task-subtasks.is-empty,
+.task-attachments.is-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.task-description-view.is-empty > p,
+.task-subtasks.is-empty > p,
+.task-attachments.is-empty > p {
+  margin: 0;
+}
+.task-subtasks.is-empty .task-subtask-list,
+.task-attachments.is-empty .task-attachment-list {
+  display: none;
+}
+.task-attachments.is-empty .task-attachment-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.task-attachments.is-empty .task-attachment-add small {
+  display: none;
+}
+@media (max-width: 760px) {
+  .task-workspace-titlebar {
+    flex-wrap: wrap;
+  }
+  .task-workspace-titlebar .task-crumbs {
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+  .task-workspace-actions {
+    margin-left: 0;
   }
 }

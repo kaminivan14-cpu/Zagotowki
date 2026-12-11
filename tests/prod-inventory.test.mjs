@@ -27,7 +27,7 @@ async function build({ skip = [], extra = '' } = {}) {
 }
 const last = async (db, file) => (await db.exec(text[file])).at(-1).rows
 // Plan 2 (task2.md, 2026-11-19+) migrations are not on Production yet: a Production-like state lacks them as well.
-const PLAN2 = (await readdir('supabase/migrations')).filter(f => /^2026111[9]|^202611[2-3]\d/.test(f)).map(f => f.replace(/\.sql$/, ''))
+const PLAN2 = (await readdir('supabase/migrations')).filter(f => /^2026111[9]|^202611[2-3]\d|^202612\d/.test(f)).map(f => f.replace(/\.sql$/, ''))
 const plan2Row = r => PLAN2.some(m => [r.introduced_by, r.last_changed_by, r.migration, r.check_name].some(v => String(v ?? '').includes(m)))
 
 test('prod package: all ten files exist, are read-only and their generated blocks are current', async () => {
@@ -49,7 +49,7 @@ test('prod gap analysis and history: complete chain is clean, a Production-like 
   assert.deepEqual(await last(full, 'prod_gap_analysis.sql'), [])
   const history = await last(full, 'prod_migration_history.sql')
   assert.equal(history.length, 49 + PLAN2.length)
-  assert.ok(history.every(r => r.evidence_status === 'CONFIRMED APPLIED' || r.migration === '202610060002_new_menu_process'), JSON.stringify(history.filter(r => r.evidence_status !== 'CONFIRMED APPLIED')))
+  assert.ok(history.every(r => r.evidence_status === 'CONFIRMED APPLIED' || ['202610060002_new_menu_process', '202612100005_stage3_process_regroup'].includes(r.migration)), JSON.stringify(history.filter(r => r.evidence_status !== 'CONFIRMED APPLIED')))
   assert.ok((await last(full, 'prod_postflight.sql')).every(r => r.status === 'OK'))
 
   const prodLike = await build({ skip: ['202611140001', ...PLAN2] })
@@ -59,6 +59,8 @@ test('prod gap analysis and history: complete chain is clean, a Production-like 
   assert.ok(allGaps.some(r => plan2Row(r) && r.difference === 'MISSING IN DATABASE'), 'Plan 2 objects must be reported as missing')
   assert.deepEqual(gaps.map(r => [r.category, r.object, r.difference]), [
     ['function', 'public.tasks_storage_select(text)', 'MISSING IN DATABASE'],
+    // Stage 3 drops tasks_one_running (202612100001); a database without Stage 3 still has it
+    ['index', 'public.tasks_one_running', 'NOT IN REPOSITORY'],
     ['policy', 'storage.objects.tasks_file_select', 'DIFFERENT']])
   assert.match(gaps[0].required_action, /Apply supabase\/migrations\/202611140001_attachment_storage_read\.sql/)
   const h = Object.fromEntries((await last(prodLike, 'prod_migration_history.sql')).map(r => [r.migration, r]))

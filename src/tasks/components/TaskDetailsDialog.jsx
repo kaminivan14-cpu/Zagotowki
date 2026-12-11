@@ -1,5 +1,7 @@
 import TaskResult from "../admin/TaskResult";
-import TaskActions from "./TaskActions";
+// TODO: Replaced by TaskStatusControl (Stage 3, РБ-030 / РБ-032): start / «Позначити виконаним» became status steps.
+// import TaskActions from "./TaskActions";
+import TaskStatusControl from "./TaskStatusControl";
 import DateTimeInput from "./DateTimeInput";
 import { useEffect, useState } from "react";
 import TasksDialog from "./ui/TasksDialog";
@@ -22,7 +24,8 @@ import TaskAttachments from "./TaskAttachments";
 import CommentsSection from "./CommentsSection";
 import ActivityTimeline from "./ActivityTimeline";
 import ChecklistSection from "./ChecklistSection";
-import BacklogControl from "./BacklogControl";
+// TODO: Replaced by the status selector (Stage 3): Backlog ↔ До виконання is an ordinary status step now.
+// import BacklogControl from "./BacklogControl";
 import DeleteTaskDialog from "./DeleteTaskDialog";
 import TaskSearchSelect from "./TaskSearchSelect";
 import "./task-workspace.css";
@@ -69,9 +72,9 @@ function CollapsibleSection({ icon, title, count, children, id }) {
     </section>
   );
 }
-function Property({ label, children, icon }) {
+function Property({ label, children, icon, id }) {
   return (
-    <div className="task-prop">
+    <div className="task-prop" id={id}>
       <dt>
         {icon && <TasksIcon name={icon} size={14} />}
         {label}
@@ -90,6 +93,7 @@ export default function TaskDetailsDialog({
   people,
   onDetails,
   onOpenTemplate,
+  onDeleted,
 }) {
   useLocale();
   const [data, setData] = useState(null),
@@ -100,6 +104,8 @@ export default function TaskDetailsDialog({
     [dependencyPicker, setDependencyPicker] = useState(false),
     // Unplanned tasks open with the plan form ready (the planning screen relies on this); planned tasks collapse it.
     [planning, setPlanning] = useState(!task.deepLink && !task.planned_date),
+    // a refused / failed header action (timer, …): shown once, floating under the actions (no layout shift)
+    [actionError, setActionError] = useState(null),
     [now] = useState(() => Date.now());
   useEffect(() => {
     let alive = true;
@@ -143,17 +149,49 @@ export default function TaskDetailsDialog({
     // tasks_details before 202611190001 has no separate checklist rights: the edit right applied.
     canChecklist = perms.checklist ?? editable,
     canToggle = perms.checklist_toggle ?? !t?.deleted_at;
-  // Secondary / destructive task actions of the «⋯» menu (closing is the dialog's × only).
+  // Secondary / destructive task actions of the «⋯» menu (closing is the dialog's × only). Cancelling is a status now
+  // (selector, П-9); deleting is refused by the server only while a timer runs on the task.
   const menuItems = t
     ? [
-        perms.edit && !final && !["in_progress", "paused"].includes(t.status)
-          ? { label: tr("Скасувати завдання"), icon: "close", onSelect: () => setConfirm("cancel") }
-          : null,
-        perms.delete && !t.deleted_at && !["in_progress", "paused", "pending_approval"].includes(t.status)
+        perms.delete && !t.deleted_at && !d.timer?.running
           ? { label: tr("Видалити завдання"), icon: "trash", danger: true, onSelect: () => setConfirm("delete") }
           : null,
       ].filter(Boolean)
     : [];
+  const checklistOpen = d ? d.checklist.filter((c) => !c.completed).length : 0;
+  // «Додатковий час не буде записано» only when no time was ever recorded on the task (no timer session)
+  const timeRecorded = Boolean(d?.timer ? d.timer.sessions > 0 : Number(t?.actual_minutes) > 0);
+  const overdue = Boolean(t && t.deadline_at && Date.parse(t.deadline_at) < now && !final);
+  // the assignee starts / stops the timer; a timer still running on a closed task can always be stopped (status changes
+  // never stop it, У-023)
+  const timerAllowed = Boolean(t && t.assigned_to_employee_id === context.employee_id && d.timer && (!final || d.timer.mine));
+  const goTo = (id) => {
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    el?.closest("section")?.querySelector("button, a, input")?.focus({ preventScroll: true });
+  };
+  // a business refusal names the place to fix it (РБ-031)
+  const errorAction = (code) =>
+    code === "SUBTASKS_INCOMPLETE"
+      ? { label: tr("Перейти до підзавдань"), onClick: () => goTo("task-section-subtasks") }
+      : code === "DEPENDENCY_INCOMPLETE"
+        ? { label: tr("Перейти до залежностей"), onClick: () => goTo("task-prop-dependencies") }
+        : code === "ASSIGNEE_REQUIRED"
+          ? { label: tr("Обрати виконавця"), onClick: () => goTo("task-prop-assignee") }
+          : null;
+  // the open task and (D-106) each of its subtasks: same command, the subtask's own id / version
+  const changeStatus = async (status, reason, target = t) => {
+    let failure = null;
+    const ok = await run("status", { task_id: target.id, version: target.version, status, ...(reason ? { reason } : {}) }, { onError: (e) => (failure = e) });
+    return ok ? null : failure || new Error("PENDING_OPERATION");
+  };
+  const runInline = async (action, args) => {
+    setActionError(null);
+    let failure = null;
+    const ok = await run(action, args, { onError: (e) => (failure = e) });
+    if (!ok && failure) setActionError(Object.assign(failure, { retry: () => runInline(action, args) }));
+    return ok;
+  };
   const update = (fields) =>
     run("update", { task_id: t.id, version: t.version, ...fields });
   const open = (child) => onDetails?.({ id: child.id, title: child.title });
@@ -192,36 +230,26 @@ export default function TaskDetailsDialog({
       ) : (
         <div className="task-workspace">
           <header className="task-workspace-head">
-            <nav
-              className="task-crumbs"
-              aria-label={tr("Батьківські завдання")}
-            >
-              {d.ancestors.map((a) => (
-                <span key={a.id}>
-                  <TasksButton
-                    type="button"
-                    className="task-crumb"
-                    title={a.title}
-                    onClick={() => open(a)}
-                  >
-                    <span className="task-crumb-text">{a.title}</span>
-                  </TasksButton>
-                  <TasksIcon name="chevronRight" size={14} />
-                </span>
-              ))}
-              <span className="task-tree-id">#{t.id}</span>
-            </nav>
+            {/* РБ-030 row 1: number + title on the left, the actions on the right in the same row */}
             <div className="task-workspace-titlebar">
+              {d.ancestors.length > 0 && (
+                <nav className="task-crumbs" aria-label={tr("Батьківські завдання")}>
+                  {d.ancestors.map((a) => (
+                    <span key={a.id}>
+                      <TasksButton type="button" className="task-crumb" title={a.title} onClick={() => open(a)}>
+                        <span className="task-crumb-text">{a.title}</span>
+                      </TasksButton>
+                      <TasksIcon name="chevronRight" size={14} />
+                    </span>
+                  ))}
+                </nav>
+              )}
               {titleEdit !== null ? (
                 <form
                   className="tk-form task-title-form"
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    if (
-                      titleEdit.trim() &&
-                      (await update({ title: titleEdit.trim() }))
-                    )
-                      setTitleEdit(null);
+                    if (titleEdit.trim() && (await update({ title: titleEdit.trim() }))) setTitleEdit(null);
                   }}
                 >
                   <input
@@ -233,96 +261,108 @@ export default function TaskDetailsDialog({
                     onChange={(e) => setTitleEdit(e.target.value)}
                     onKeyDown={(e) => e.key === "Escape" && setTitleEdit(null)}
                   />
-                  <TasksButton
-                    size="sm"
-                    variant="primary"
-                    type="submit"
-                    disabled={busy}
-                  >
+                  <TasksButton size="sm" variant="primary" type="submit" disabled={busy}>
                     {tr("Зберегти")}
                   </TasksButton>
-                  <TasksButton
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setTitleEdit(null)}
-                  >
+                  <TasksButton size="sm" variant="ghost" onClick={() => setTitleEdit(null)}>
                     {tr("Скасувати")}
                   </TasksButton>
                 </form>
               ) : (
                 <h2 className="task-workspace-title">
-                  {t.title}
+                  <span className="task-tree-id task-title-id">#{t.id}</span>
+                  <span className="task-title-text">{t.title}</span>
                   {editable && (
-                    <TasksButton
-                      size="sm"
-                      variant="ghost"
-                      icon="edit"
-                      iconOnly
-                      onClick={() => setTitleEdit(t.title)}
-                      disabled={busy}
-                    >
+                    <TasksButton size="sm" variant="ghost" icon="edit" iconOnly onClick={() => setTitleEdit(t.title)} disabled={busy}>
                       {tr("Редагувати назву")}
                     </TasksButton>
                   )}
                 </h2>
               )}
-              {/* Primary execution actions as a visible button row on the right; secondary and destructive
-                  actions stay in the «⋯» menu. The dialog's × is the single close control. */}
-              <div className="task-workspace-actions">
-                <TaskActions
-                  task={t}
-                  context={context}
-                  run={run}
-                  busy={busy}
-                  onCompleted={onClose}
-                  blockedChildren={d.incomplete_children}
-                />
-                {menuItems.length > 0 && (
-                  <TasksDropdownMenu label={tr("Дії із завданням")} items={menuItems} />
+              <div className="task-workspace-actions" role="group" aria-label={tr("Дії із завданням")}>
+                {!t.deleted_at && (
+                  <TaskStatusControl
+                    mode="next"
+                    task={t}
+                    perms={perms}
+                    busy={busy}
+                    checklistOpen={checklistOpen}
+                    timeRecorded={timeRecorded}
+                    onSubmit={changeStatus}
+                    errorAction={errorAction}
+                  />
+                )}
+                {timerAllowed && (
+                  <TasksButton
+                    size="sm"
+                    variant={d.timer?.mine ? "primary" : "ghost"}
+                    icon="clock"
+                    disabled={busy}
+                    aria-pressed={Boolean(d.timer?.mine)}
+                    title={tr("Таймер обліку часу; статус він не змінює.")}
+                    onClick={() => runInline(d.timer?.mine ? "timer_stop" : "timer_start", { task_id: t.id, version: t.version })}
+                  >
+                    {d.timer?.mine ? tr("Зупинити таймер") : tr("Запустити таймер")}
+                  </TasksButton>
+                )}
+                {menuItems.length > 0 && <TasksDropdownMenu label={tr("Дії із завданням")} items={menuItems} />}
+                {actionError && (
+                  <div className="task-header-error" role="alert">
+                    <TasksIcon name="alert" size={16} />
+                    <span>{errorText(actionError)}</span>
+                    {!/^(P0001|42501|23\d{3}|22\w{3})$/.test(actionError.code || "") && actionError.retry && (
+                      <TasksButton size="sm" onClick={actionError.retry} disabled={busy}>
+                        {tr("Повторити")}
+                      </TasksButton>
+                    )}
+                    <TasksButton size="sm" variant="ghost" icon="close" iconOnly onClick={() => setActionError(null)}>
+                      {tr("Закрити")}
+                    </TasksButton>
+                  </div>
                 )}
               </div>
             </div>
+            {/* РБ-030 row 2: status (with its selector), priority, category, the subtasks warning */}
             <div className="task-workspace-badges">
-              <StatusBadge
-                status={t.status}
-                overdue={
-                  t.deadline_at && Date.parse(t.deadline_at) < now && !final
-                }
-                deleted={Boolean(t.deleted_at)}
-              />
-              <PriorityBadge priority={t.priority} />
-              <CategoryBadge
-                category={
-                  t.category_id
-                    ? {
-                        id: t.category_id,
-                        name: categoryName(t.category_id, categories),
-                      }
-                    : null
-                }
-              />
-              {t.urgency !== "normal" && (
-                <span className="tk-badge tk-badge-red">{tr("Терміново")}</span>
+              {t.deleted_at ? (
+                <StatusBadge status={t.status} deleted />
+              ) : (
+                <TaskStatusControl
+                  task={t}
+                  perms={perms}
+                  busy={busy}
+                  overdue={overdue}
+                  checklistOpen={checklistOpen}
+                  timeRecorded={timeRecorded}
+                  onSubmit={changeStatus}
+                  errorAction={errorAction}
+                />
               )}
-              {d.incomplete_children > 0 && !final && (
-                <span
-                  className="tk-badge tk-badge-amber"
-                  title={tr(
-                    "Завершення батьківського завдання заблоковано, доки є незавершені підзавдання.",
-                  )}
-                >
-                  <TasksIcon name="alert" size={13} />
-                  {tr("Незавершених підзавдань: {n}", {
-                    n: d.incomplete_children,
-                  })}
+              <PriorityBadge priority={t.priority} />
+              <CategoryBadge category={t.category_id ? { id: t.category_id, name: categoryName(t.category_id, categories) } : null} />
+              {t.urgency !== "normal" && <span className="tk-badge tk-badge-red">{tr("Терміново")}</span>}
+              {d.process_root && (
+                <span className="tk-badge tk-badge-blue task-process-root-badge" title={tr("Запуск процесу: кроки — підзавдання цього завдання.")}>
+                  <TasksIcon name="processes" size={13} />
+                  {tr("Процес")}
                 </span>
               )}
+              {d.incomplete_children > 0 && !final && (
+                <TasksButton
+                  variant="ghost"
+                  size="sm"
+                  className="task-subtasks-warning"
+                  title={tr("Завершення батьківського завдання заблоковано, доки є незавершені підзавдання.")}
+                  onClick={() => goTo("task-section-subtasks")}
+                >
+                  <span className="tk-badge tk-badge-amber">
+                    <TasksIcon name="alert" size={13} />
+                    {tr("Незавершених підзавдань: {n}", { n: d.incomplete_children })}
+                  </span>
+                </TasksButton>
+              )}
             </div>
-            {t.deleted_at && (
-              <p className="tk-inline-error">
-                {tr("Завдання видалено. Дані доступні лише для перегляду.")}
-              </p>
-            )}
+            {t.deleted_at && <p className="tk-inline-error">{tr("Завдання видалено. Дані доступні лише для перегляду.")}</p>}
           </header>
           <div className="task-workspace-body">
             <div className="task-workspace-main">
@@ -359,6 +399,7 @@ export default function TaskDetailsDialog({
                   run={run}
                   busy={busy}
                   onOpen={open}
+                  onStatus={t.deleted_at ? undefined : (child, status, reason) => changeStatus(status, reason, child)}
                   zone={zone}
                 />
               </Section>
@@ -405,7 +446,8 @@ export default function TaskDetailsDialog({
                   zone={zone}
                 />
               </Section>
-              {t.source_type === "process" && (
+              {/* a process root has no step definition, hence no step result (РБ-039) */}
+              {t.source_type === "process" && !d.process_root && (
                 <Section
                   icon="flag"
                   title={tr("Результат процесу")}
@@ -473,22 +515,7 @@ export default function TaskDetailsDialog({
                     status={t.status}
                     deleted={Boolean(t.deleted_at)}
                   />
-                  {editable && (backlog || ["unplanned", "planned"].includes(t.status)) && t.urgency === "normal" && (
-                    <BacklogControl task={t} people={people} zone={zone} run={run} busy={busy} />
-                  )}
-                  {t.status === "in_progress" && perms.work && (
-                    <TasksButton
-                      size="sm"
-                      variant="ghost"
-                      icon="clock"
-                      disabled={busy}
-                      onClick={() =>
-                        run("pause", { task_id: t.id, version: t.version })
-                      }
-                    >
-                      {tr("Призупинити для перенесення")}
-                    </TasksButton>
-                  )}
+                  {d.timer?.running && <small className="tk-muted">{tr("Таймер запущено")}</small>}
                 </Property>
                 <Property label={tr("Пріоритет")} icon="arrowUp">
                   {editable ? (
@@ -508,12 +535,9 @@ export default function TaskDetailsDialog({
                     <PriorityBadge priority={t.priority} />
                   )}
                 </Property>
-                <Property label={tr("Виконавець")} icon="user">
-                  {perms.assign &&
-                  !final &&
-                  !["in_progress", "paused", "pending_approval"].includes(
-                    t.status,
-                  ) ? (
+                <Property label={tr("Виконавець")} icon="user" id="task-prop-assignee">
+                  {/* РБ-038: same rule as any task (process steps included); the server refuses only while a timer runs */}
+                  {perms.assign && !final && !d.timer?.running ? (
                     <select
                       aria-label={tr("Новий виконавець")}
                       value={t.assigned_to_employee_id ?? ""}
@@ -645,6 +669,44 @@ export default function TaskDetailsDialog({
                     categoryName(t.category_id, categories)
                   )}
                 </Property>
+                <Property label={tr("Відділ")} icon="category" id="task-prop-department">
+                  {/* РБ-034: optional; archived departments stay visible «(архів)» but cannot be newly chosen */}
+                  {editable ? (
+                    <select
+                      aria-label={tr("Відділ")}
+                      value={t.task_department_id ?? ""}
+                      disabled={busy}
+                      onChange={(e) =>
+                        void runInline("set_department", {
+                          task_id: t.id,
+                          version: t.version,
+                          department_id: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                    >
+                      <option value="">{tr("Не вказано")}</option>
+                      {d.task_department?.archived && (
+                        <option value={d.task_department.id} disabled>
+                          {d.task_department.name} {tr("(архів)")}
+                        </option>
+                      )}
+                      {(context.departments || [])
+                        .filter((dep) => dep.active !== false)
+                        .map((dep) => (
+                          <option key={dep.id} value={dep.id}>
+                            {dep.name}
+                          </option>
+                        ))}
+                    </select>
+                  ) : d.task_department ? (
+                    <span>
+                      {d.task_department.name}
+                      {d.task_department.archived && ` ${tr("(архів)")}`}
+                    </span>
+                  ) : (
+                    <span className="tk-muted">{tr("Не вказано")}</span>
+                  )}
+                </Property>
                 <Property label={tr("Батьківське завдання")} icon="subtask">
                   {d.parent ? (
                     <span className="task-parent-value">
@@ -734,7 +796,7 @@ export default function TaskDetailsDialog({
                     <TasksRecurrenceControl readOnly value={t.source_metadata.recurrence} />
                   </Property>
                 ) : null}
-                <Property label={tr("Залежності")} icon="link">
+                <Property label={tr("Залежності")} icon="link" id="task-prop-dependencies">
                   {d.dependencies.length ? (
                     <ul className="task-dependency-list">
                       {d.dependencies.map((d) => (
@@ -756,7 +818,7 @@ export default function TaskDetailsDialog({
                     <span className="tk-muted">{tr("Немає")}</span>
                   )}
                   {editable &&
-                    !["in_progress", "paused"].includes(t.status) &&
+                    !d.timer?.running &&
                     (dependencyPicker ? (
                       <TaskSearchSelect
                         excludeTaskId={t.id}
@@ -925,8 +987,9 @@ export default function TaskDetailsDialog({
           run={run}
           busy={busy}
           onCancel={() => setConfirm(null)}
-          onDone={() => {
+          onDone={(result) => {
             setConfirm(null);
+            onDeleted?.(result);
             onClose();
           }}
         />

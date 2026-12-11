@@ -100,7 +100,12 @@ export default function Processes({
               run,
               setEditor,
               setLaunch,
-              setInstance,
+              // РБ-039: a running process opens its root task (all steps in «Підзавдання»); templates, finished runs (rating)
+              // and runs without a root keep the process view
+              setInstance: (i) =>
+                i && !i.template && i.root_task_id && !i.finished_at
+                  ? onDetails?.({ id: i.root_task_id, title: i.name })
+                  : setInstance(i),
             }}
           />
           {openEditor && (

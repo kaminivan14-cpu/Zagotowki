@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { auditDatabase, uid } from './helpers/audit-db.mjs'
 import { catalog } from './helpers/catalog.mjs'
+import { rollbackStage3 } from './helpers/stage3.mjs'
 
 // 202610280001_shift_functions had no rollback (applied on TEST 2026-11-21 before Plan 2). Catalog-exact on PGlite.
 const sql = () => readFile('supabase/rollback/202610280001_rollback.sql', 'utf8')
@@ -21,6 +22,7 @@ test('rollback 202610280001 restores the exact previous catalog', async t => {
 test('TEST order: every Plan 2 rollback newest first, then 202610280001 = the pre-Plan-2 state without it', async t => {
  const expected = await auditDatabase({ migrations: f => f < '202611190001' && !f.startsWith('202610280001') }); t.after(() => expected.close())
  const db = await auditDatabase(); t.after(() => db.close())
+ await rollbackStage3(db)
  const dir = 'supabase/rollback/plan2'
  for (const f of (await readdir(dir)).filter(f => /^\d{12}_rollback\.sql$/.test(f)).sort().reverse()) await db.exec(await readFile(`${dir}/${f}`, 'utf8'))
  await db.exec(await sql())

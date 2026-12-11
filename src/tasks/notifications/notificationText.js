@@ -1,4 +1,5 @@
 import { tr } from "../../i18n/runtime.js";
+import { statuses } from "../labels.uk.js";
 // Human-readable notification lines (РБ-013). Returns { title, detail } for one notification record.
 const kinds = {
   TASK_CREATED: "призначив(ла) вам завдання",
@@ -28,6 +29,8 @@ const kinds = {
   TASK_RESULT_APPROVED: "підтвердив(ла) результат",
   TASK_CRITICAL_DECLINED: "відклав(ла) критичне завдання",
   PROGRESS_CHANGED: "змінив(ла) прогрес підзавдань",
+  // Stage 3 (РБ-032): status steps without a dedicated kind (e.g. На перевірці, Беклог)
+  TASK_STATUS_CHANGED: "змінив(ла) статус завдання",
 };
 export function notificationText(n) {
   const actor = n.actor?.name || tr("Система"),
@@ -39,7 +42,9 @@ export function notificationText(n) {
       ? String(n.metadata.text).slice(0, 140)
       : n.kind?.startsWith("TASK_ATTACHMENT") && n.metadata?.file?.name
         ? n.metadata.file.name
-        : "";
+        : n.metadata?.from && n.metadata?.to && statuses[n.metadata.to]
+          ? `${statuses[n.metadata.from] || n.metadata.from} → ${statuses[n.metadata.to]}${n.metadata.reason ? ` · ${n.metadata.reason}` : ""}`
+          : "";
   return { actor, action, title, detail };
 }
 export const notificationKinds = Object.keys(kinds);

@@ -6,8 +6,10 @@ import { read, mutate, errorText, operationKey } from "./client";
 import { useWorktime } from "../worktime/context";
 import { TaskFeedback } from "./feedback";
 import TaskListScreen from "./screens/TaskListScreen";
-import WorkScreen from "./screens/WorkScreen";
-import PlanningScreen from "./screens/PlanningScreen";
+// TODO: Retired by РБ-041 (Stage 3): the «Робота» and «Планування» pages are no longer routed (their URLs resolve to
+// «Завдання»). Files, RPCs and data are kept (dependency report: docs/implementation/stage3-audit.md §4).
+// import WorkScreen from "./screens/WorkScreen";
+// import PlanningScreen from "./screens/PlanningScreen";
 // TODO: Temporarily disabled (РБ-002 / У-006): Reports and Schedule are hidden from navigation and
 // their screens are not reachable. The files, RPCs and tables are preserved for a separate review.
 // import ReportsScreen from "./screens/ReportsScreen";
@@ -23,13 +25,14 @@ import TaskDetailsDialog from "./components/TaskDetailsDialog";
 import CriticalTaskDialog from "./components/CriticalTaskDialog";
 import WorkHeader from "./shell/WorkHeader";
 import WorkSidebar from "./shell/WorkSidebar";
-import { resolveScreen } from "./shell/navigation";
+import { resolveScreen, viewFromSearch, writeView, HOME } from "./shell/navigation";
 import { taskIdFromSearch, writeTaskLink } from "./taskLink";
 import { clearSessionListState } from "./taskFilters";
 import { supabase } from "../supabase";
 import TasksSelectEnhancer from "./components/ui/TasksSelectEnhancer";
 import TasksButton from "./components/ui/TasksButton";
 import TasksStateMessage from "./components/ui/TasksStateMessage";
+import TrashToast from "./components/TrashToast";
 import "./tasks.css";
 // TODO: The shared primitives stylesheet is no longer loaded by Tasks; the Tasks UI library owns its styles.
 // import "../ui/ui.css";
@@ -56,7 +59,10 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
     [backendOutdated, setBackendOutdated] = useState(false),
     // The unread counter could not be refreshed (not "zero notifications"): the bell says so (D-52).
     [unreadStale, setUnreadStale] = useState(false),
-    [screen, setScreen] = useState("work"),
+    // РБ-041: «Завдання» is the landing section; `?view=` reopens another one (old / unknown views → «Завдання»)
+    [screen, setScreen] = useState(() =>
+      typeof window === "undefined" ? HOME : viewFromSearch(window.location.search) || HOME,
+    ),
     [creating, setCreating] = useState(false),
     // РБ-023 / РБ-027: the open recurring template and a process draft handed over from the create dialog
     [recurringOpen, setRecurringOpen] = useState(null),
@@ -71,6 +77,10 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
     }),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    // РБ-031: «Повторити дію» only for technical failures (network / unknown), never for a refused business rule
+    [retryable, setRetryable] = useState(false),
+    // РБ-036: «Завдання переміщено в кошик» with «Скасувати» / «Відкрити кошик»
+    [trashNotice, setTrashNotice] = useState(null),
     [revision, setRevision] = useState(0);
   const [textSettings, setTextSettings] = useState(false);
   const worktime = useWorktime();
@@ -91,6 +101,11 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
   useEffect(() => {
     writeTaskLink(detail?.id ?? null);
   }, [detail?.id]);
+  // the open section is mirrored in `?view=` (retired / unknown views are rewritten to the section actually shown)
+  const capabilityList = context?.capabilities;
+  useEffect(() => {
+    if (capabilityList) writeView(resolveScreen(screen, capabilityList));
+  }, [screen, capabilityList]);
   const refresh = useCallback(async () => {
     const id = ++generation.current;
     try {
@@ -134,7 +149,9 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
       window.removeEventListener("focus", refresh);
     };
   }, [refresh]);
-  const run = async (action, args) => {
+  // `opts.onError`: the caller shows the failure itself, next to the action (РБ-031: once, near the action); without it the
+  // module-level message is used.
+  const run = async (action, args, opts = {}) => {
     if (pending.current) return null;
     pending.current = true;
     setBusy(true);
@@ -147,7 +164,13 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
       }
       return result ?? true;
     } catch (e) {
-      if (alive.current) setError(errorText(e));
+      if (alive.current) {
+        if (opts.onError) opts.onError(e);
+        else {
+          setError(errorText(e));
+          setRetryable(!/^(P0001|42501|23\d{3}|22\w{3})$/.test(e?.code || ""));
+        }
+      }
       return null;
     } finally {
       pending.current = false;
@@ -195,7 +218,11 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
   const canCreate =
     capabilities.includes("tasks.create.self") ||
     capabilities.includes("tasks.assign");
-  const props = { context, run, busy, onDetails: setDetail, revision, people };
+  const onDeleted = (result) =>
+    result?.deletion_id && setTrashNotice({ id: result.deletion_id, title: result.title, key: Date.now() });
+  const props = { context, run, busy, onDetails: setDetail, revision, people, onDeleted };
+  // a dialog shows the module message itself: the page never repeats it underneath (РБ-031)
+  const dialogOpen = Boolean(detail || creating);
   // Back to modules never depends on browser history and drops the task link so the next visit starts clean.
   const toModules = onModules
     ? () => {
@@ -207,7 +234,7 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
     worktime?.current &&
     state?.critical.find((t) => !t.acknowledged && t.ready);
   return (
-    <TaskFeedback.Provider value={{ error, retry, busy, clearError: () => setError("") }}>
+    <TaskFeedback.Provider value={{ error, retry, retryable, busy, clearError: () => setError("") }}>
       <div
         className="app tasks-app work-shell"
         lang={getLocale()}
@@ -277,8 +304,8 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             )}
             <ResultInbox run={run} busy={busy} revision={revision} />
             <p role="alert">
-              {error}
-              {error && (
+              {!dialogOpen && error}
+              {!dialogOpen && error && retryable && (
                 <TasksButton size="sm" disabled={busy} onClick={retry}>
                   {tr("Повторити дію")}
                 </TasksButton>
@@ -290,15 +317,6 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
               {...props}
               onCreate={(initial) => setCreating(initial || true)}
             />
-          ) : current === "work" ? (
-            <WorkScreen {...props} state={state} refresh={refresh} />
-          ) : current === "planning" ? (
-            <PlanningScreen
-              {...props}
-              onCreate={(date, id) =>
-                setCreating({ planned_date: date, employee_id: id })
-              }
-            />
           ) : current === "processes" ? (
             <ProcessesScreen
               {...props}
@@ -307,7 +325,7 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
               onDraftUsed={() => setProcessDraft(null)}
             />
           ) : current === "trash" ? (
-            <TrashScreen {...props} />
+            <TrashScreen {...props} focusId={trashNotice?.id} />
           ) : current === "recurring" ? (
             <RecurringScreen
               {...props}
@@ -364,6 +382,19 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
               setScreen("recurring");
               setRecurringOpen(id);
             }}
+          />
+        )}
+        {trashNotice && (
+          <TrashToast
+            key={trashNotice.key}
+            notice={trashNotice}
+            run={run}
+            busy={busy}
+            onOpenTrash={() => {
+              setTrashNotice(null);
+              setScreen("trash");
+            }}
+            onClose={() => setTrashNotice(null)}
           />
         )}
         {critical && (

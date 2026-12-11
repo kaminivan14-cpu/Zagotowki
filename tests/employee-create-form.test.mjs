@@ -50,7 +50,7 @@ test('one creation workflow in the code: only the Work admin panel creates; «Pr
  assert.deepEqual(await grep('run\\("admin_employee_save"|p_action: "admin_employee_save"'), ['src/tasks/admin/AdminScreen.jsx'], 'only the admin panel sends the command')
  const nav = await import('../src/tasks/shell/navigation.js')
  assert.equal(nav.resolveScreen('settings', ['tasks.access', 'employees.manage']), 'settings', 'manager reaches the admin panel')
- assert.equal(nav.resolveScreen('settings', ['tasks.access']), 'work', 'other Work users do not')
+ assert.equal(nav.resolveScreen('settings', ['tasks.access']), 'tasks', 'other Work users do not (Stage 3: they land on «Завдання»)')
 })
 
 test('РБ-017 session list state: cleared on sign-out and account change, kept on reload / refresh of the same account', () => {

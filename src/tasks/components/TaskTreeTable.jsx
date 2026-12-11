@@ -6,6 +6,9 @@ import TasksProgressBar from "./ui/TasksProgressBar";
 import PersonAvatar from "../employees/PersonAvatar";
 import { StatusBadge, PriorityBadge, CategoryBadge } from "./TaskBadges";
 import QuickCreateInput from "./QuickCreateInput";
+import TaskStatusControl from "./TaskStatusControl";
+import { statuses } from "../labels.uk";
+import { canonicalStatus } from "../statusModel";
 import { visibleRows, toggleExpanded, childCount } from "../taskTree";
 function deadlineLabel(value, zone) {
   return value
@@ -30,6 +33,10 @@ export default function TaskTreeTable({
   onSelectedChange,
   compact = false,
   canCreate,
+  // РБ-034: optional «Відділ» column (switched in «Вид»)
+  showDepartment = false,
+  // РБ-032: in-place status change; async (task, status, reason) => null | error
+  onStatus,
 }) {
   const [quick, setQuick] = useState(null),
     // Columns hidden by the responsive rules (category ≤1280px, priority ≤1100px) must not be spanned by the
@@ -67,6 +74,7 @@ export default function TaskTreeTable({
           <col className="col-progress" />
           <col className="col-deadline" />
           <col className="col-category" />
+          {showDepartment && <col className="col-department" />}
           <col className="col-actions" />
         </colgroup>
         <thead>
@@ -86,6 +94,7 @@ export default function TaskTreeTable({
             <th>{tr("Прогрес")}</th>
             <th>{tr("Дедлайн")}</th>
             <th>{tr("Категорія")}</th>
+            {showDepartment && <th className="task-tree-department">{tr("Відділ")}</th>}
             <th className="task-tree-actions">
               <span className="sr-only">{tr("Дії")}</span>
             </th>
@@ -135,6 +144,13 @@ export default function TaskTreeTable({
                       )}
                       <button type="button" className="task-tree-open" onClick={() => onOpen(t)} title={t.title}>
                         <span className="task-tree-id">#{t.id}</span>
+                        {t.process_root && (
+                          // РБ-039: root task of a process run (its steps are the subtasks)
+                          <span className="task-tree-process" title={tr("Запуск процесу")}>
+                            <TasksIcon name="processes" size={13} />
+                            <span className="sr-only">{tr("Процес")}</span>
+                          </span>
+                        )}
                         {t.recurring_template_id && (
                           // РБ-024: generated instance of a recurring template
                           <span className="task-tree-recurring" title={tr("Екземпляр періодичного завдання")}>
@@ -149,11 +165,42 @@ export default function TaskTreeTable({
                           ↑ {t.source_metadata.recurring.group.title}
                         </span>
                       )}
+                      {t.parent_ref && (
+                        // РБ-035 / У-027: an active subtask of a hidden (closed) or unreadable-context parent is a top-level
+                        // row that names its parent: «↑ #89 Назва (виконано)»
+                        <button
+                          type="button"
+                          className="task-tree-parent-ref"
+                          title={tr("Батьківське завдання: #{id} {name}", { id: t.parent_ref.id, name: t.parent_ref.title })}
+                          onClick={() => onOpen({ id: t.parent_ref.id, title: t.parent_ref.title })}
+                        >
+                          ↑ #{t.parent_ref.id} {t.parent_ref.title}
+                          {["completed", "cancelled"].includes(canonicalStatus(t.parent_ref.status)) &&
+                            ` (${String(statuses[canonicalStatus(t.parent_ref.status)] || "").toLowerCase()})`}
+                        </button>
+                      )}
                       {!t.match && <span className="task-tree-context">{tr("контекст")}</span>}
                     </div>
                   </td>
-                  <td>
-                    <StatusBadge status={t.status} overdue={t.overdue} />
+                  <td className="task-tree-status">
+                    {onStatus && "can_status" in t ? (
+                      <TaskStatusControl
+                        task={t}
+                        perms={{ status: t.can_status, cancel: t.can_cancel }}
+                        overdue={t.overdue}
+                        busy={busy}
+                        checklistOpen={(t.checklist || []).filter((c) => !c.completed).length}
+                        timeRecorded={Number(t.actual_minutes) > 0}
+                        onSubmit={(status, reason) => onStatus(t, status, reason)}
+                        errorAction={(code) =>
+                          ["SUBTASKS_INCOMPLETE", "DEPENDENCY_INCOMPLETE", "ASSIGNEE_REQUIRED"].includes(code)
+                            ? { label: tr("Відкрити завдання"), onClick: () => onOpen(t) }
+                            : null
+                        }
+                      />
+                    ) : (
+                      <StatusBadge status={t.status} overdue={t.overdue} />
+                    )}
                   </td>
                   <td>
                     <PriorityBadge priority={t.priority} />
@@ -180,6 +227,18 @@ export default function TaskTreeTable({
                   <td>
                     <CategoryBadge category={t.category} />
                   </td>
+                  {showDepartment && (
+                    <td className="task-tree-department">
+                      {t.task_department ? (
+                        <span className="tk-truncate" title={t.task_department.name}>
+                          {t.task_department.name}
+                          {t.task_department.archived && ` ${tr("(архів)")}`}
+                        </span>
+                      ) : (
+                        <span className="tk-muted">—</span>
+                      )}
+                    </td>
+                  )}
                   <td className="task-tree-actions">
                     <TasksDropdownMenu
                       label={tr("Дії: {name}", { name: t.title })}

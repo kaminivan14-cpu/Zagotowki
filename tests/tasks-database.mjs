@@ -14,6 +14,11 @@ const rpc=(n,name,args='')=>sql(`${as(n)} SELECT public.${name}(${args});`).then
 let checks=0
 const eq=(a,b)=>{assert.deepEqual(a,b);checks++}
 const denied=async(p,pattern)=>{await assert.rejects(p,pattern);checks++}
+// Stage 3 (РБ-032 / У-023): completion walks To do → In progress → Review → Done through `status` (one-step `complete` /
+// `mark_completed` would skip Review and are refused); status changes never stop a timer, so it is stopped explicitly.
+const rank={backlog:1,todo:2,in_progress:3,review:4,completed:5}
+const walk=async(n,id)=>{let t=(await rpc(n,'tasks_details',id)).task;for(const status of ['in_progress','review','completed']){if(rank[t.status]>=rank[status])continue;t=await command(n,'status',{task_id:id,version:t.version,status})}return t}
+const stopTimer=async(n,id)=>command(n,'timer_stop',{task_id:id,version:(await rpc(n,'tasks_details',id)).task.version})
 await sql(`CREATE DATABASE ${database}`,'postgres')
 try {
  await sql(`DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF; END $$;
@@ -67,11 +72,11 @@ try {
 
  // Approvals, checklist and planning run against actual PostgreSQL permissions.
  const request=await command(6,'request_creation',{title:'Запит керівнику',reason:'Потрібна допомога'})
- eq(request.status,'pending_approval')
+ eq(request.status,'backlog') // Stage 3 (D-103): a request waits in Backlog with the approver
  const requests=await rpc(4,'tasks_approvals')
  eq(requests.length,1)
  const approved=await command(4,'resolve_approval',{request_id:requests[0].id,decision:'approved'})
- eq(approved.status,'unplanned')
+ eq(approved.status,'todo')
  const checklist=await command(6,'checklist_add',{task_id:task.id,version:2,text:'Перевірено'})
  eq(checklist.version,3)
  const detail=await rpc(6,'tasks_details',task.id)
@@ -82,7 +87,7 @@ try {
  for(const n of [4,6,8,10,11]) await command(1,'schedule_save',{employee_id:n,type:'work',starts_at:dayAdd(today,-1)+'T00:00:00Z',ends_at:dayAdd(today,5)+'T23:59:00Z'})
  await command(1,'capacity_save',{employee_id:6,effective_from:today,daily_task_capacity_minutes:360})
  let planned=await command(6,'plan',{task_id:task.id,version:4,planned_date:today})
- eq(planned.status,'planned')
+ eq(planned.status,'todo')
  const calendar=await rpc(6,'tasks_planning',`6,'${today}','${dayAdd(today,6)}'`)
  eq(calendar.days.length,7)
  eq(calendar.days[0].capacity_minutes,360)
@@ -101,19 +106,19 @@ try {
  const critical=await command(1,'create',{assigned_to_employee_id:6,title:'Негайно',urgency:'critical_now',estimated_minutes:2})
  const interrupt=await command(6,'critical_start',{task_id:critical.id,version:critical.version})
  eq(interrupt.status,'in_progress')
- eq((await rpc(6,'tasks_details',task.id)).task.status,'paused')
+ // Stage 3 (У-023): the interruption stops the timer of the current task, its status stays «В роботі»
+ eq((await rpc(6,'tasks_details',task.id)).task.status,'in_progress')
+ eq(await sql(`SELECT count(*) FROM public."Task_work_sessions" WHERE task_id=${task.id} AND ended_at IS NULL`),'0')
  const nested=await command(1,'create',{assigned_to_employee_id:6,title:'Ще критичніше',urgency:'critical_now',estimated_minutes:1})
  await command(6,'critical_start',{task_id:nested.id,version:nested.version})
- let back=await command(6,'complete',{task_id:nested.id,version:nested.version+1,advance:false})
- eq(back.id,critical.id)
- back=await command(6,'complete',{task_id:critical.id,version:back.version})
- eq(back.id,task.id)
+ await denied(command(6,'complete',{task_id:nested.id,version:nested.version+1,advance:false}),/STATUS_SKIP/) // Review cannot be skipped
+ await walk(6,nested.id);await stopTimer(6,nested.id);await walk(6,critical.id)
  const declined=await command(1,'create',{assigned_to_employee_id:6,title:'Зачекає',urgency:'critical_now',estimated_minutes:2})
  await denied(command(6,'critical_decline',{task_id:declined.id,version:declined.version,reason:''}),/REASON_REQUIRED/)
  await command(6,'critical_decline',{task_id:declined.id,version:declined.version,reason:'Зустріч'})
  eq((await rpc(6,'tasks_work_state')).critical.find(t=>t.id===declined.id).acknowledged,true)
  const beforeCompletion=await rpc(6,'tasks_details',task.id)
- await command(6,'complete',{task_id:task.id,version:beforeCompletion.task.version})
+ eq(beforeCompletion.task.status,'in_progress');await walk(6,task.id)
  eq((await rpc(6,'tasks_details',task.id)).task.status,'completed')
 
  // Balancer chooses the lowest priority, honors permissions/deadlines and logs dates.
@@ -181,7 +186,8 @@ try {
  const urgent=await command(10,'create',{title:'Сьогодні',urgency:'critical_today',estimated_minutes:10})
  eq((await command(10,'next',{})).id,urgent.id)
  let nowTask=(await rpc(10,'tasks_work_state')).current
- const afterUrgent=await command(10,'complete',{task_id:nowTask.id,version:nowTask.version})
+ await walk(10,nowTask.id);await stopTimer(10,nowTask.id) // the «Робота» auto-advance is retired: the queue is asked again
+ const afterUrgent=await command(10,'next',{})
  eq(afterUrgent.id,ordinary.id)
  const endDay=await command(10,'end_of_day',{task_id:afterUrgent.id,version:afterUrgent.version})
  eq(endDay,null)
@@ -192,18 +198,18 @@ try {
  const long=await command(11,'create',{title:'Довге',estimated_minutes:120,priority:'high',planned_date:today})
  const short=await command(11,'create',{title:'Коротке',estimated_minutes:5,priority:'low',planned_date:today})
  eq((await command(11,'next',{})).id,short.id)
- eq((await rpc(11,'tasks_details',long.id)).task.status,'planned')
+ eq((await rpc(11,'tasks_details',long.id)).task.status,'todo')
  const running=(await rpc(11,'tasks_work_state')).current
- await command(11,'complete',{task_id:running.id,version:running.version})
+ await walk(11,running.id);await stopTimer(11,running.id)
  // Hard deadline outranks business priority when both fit the current window.
  const deadline=await command(11,'create',{title:'Дедлайн',estimated_minutes:2,deadline_is_hard:true,deadline_at:new Date(nowMs+10*60000).toISOString(),planned_date:today})
  const priority=await command(11,'create',{title:'Пріоритет',estimated_minutes:2,priority:'critical',planned_date:today})
  eq((await command(11,'next',{})).id,deadline.id)
  const rd=(await rpc(11,'tasks_work_state')).current
- await command(11,'complete',{task_id:rd.id,version:rd.version})
- const rp=(await rpc(11,'tasks_work_state')).current
+ await walk(11,rd.id);await stopTimer(11,rd.id)
+ const rp=await command(11,'next',{})
  eq(rp.id,priority.id)
- await command(11,'complete',{task_id:rp.id,version:rp.version})
+ await walk(11,rp.id);await stopTimer(11,rp.id)
  // Dependency graph and category hierarchy reject cycles in the real database.
  const cat=await command(1,'category_save',{name:'Тестова категорія'})
  const child=await command(1,'category_save',{name:'Підкатегорія',parent_id:cat.id})
@@ -257,34 +263,35 @@ try {
  const manual=await command(8,'create',{title:'Manual future completion',estimated_minutes:15,planned_date:dayAdd(today,10)})
  await denied(command(8,'start_task',{task_id:manual.id,version:manual.version}),/TASK_NOT_READY/)
  await denied(command(6,'mark_completed',{task_id:manual.id,version:manual.version,confirmed:true}),/TASKS_DENIED/)
- await denied(command(8,'mark_completed',{task_id:manual.id,version:manual.version,confirmed:false}),/COMPLETION_CONFIRMATION_REQUIRED/)
+ // Stage 3 (РБ-031 / П-7): no confirmation checkbox, an open checklist item does not block, one-step completion is refused
+ await denied(command(8,'mark_completed',{task_id:manual.id,version:manual.version,confirmed:true}),/STATUS_SKIP|TASK_STATE_CONFLICT/)
  const manualItem=await command(8,'checklist_add',{task_id:manual.id,version:manual.version,text:'Done first'})
- await denied(command(8,'mark_completed',{task_id:manual.id,version:manualItem.version,confirmed:true}),/CHECKLIST_INCOMPLETE/)
- const manualDetail=await rpc(8,'tasks_details',manual.id)
- const checked=await command(8,'checklist_toggle',{task_id:manual.id,version:manualItem.version,item_id:manualDetail.checklist[0].id,completed:true})
- const manualOp=randomUUID(),manualArgs={task_id:manual.id,version:checked.version,confirmed:true}
- const manualDone=await command(8,'mark_completed',manualArgs,manualOp)
- eq(manualDone.status,'completed');eq(Number(manualDone.actual_minutes),0)
- eq(await command(8,'mark_completed',manualArgs,manualOp),manualDone)
+ const s1=await command(8,'status',{task_id:manual.id,version:manualItem.version,status:'in_progress'})
+ const s2=await command(8,'status',{task_id:manual.id,version:s1.version,status:'review'})
+ const manualOp=randomUUID(),manualArgs={task_id:manual.id,version:s2.version,status:'completed'}
+ const manualDone=await command(8,'status',manualArgs,manualOp)
+ eq(manualDone.status,'completed');eq(manualDone.checklist_open,1);eq(Number(manualDone.actual_minutes),0)
+ eq(await command(8,'status',manualArgs,manualOp),manualDone)
  eq(await sql(`SELECT count(*) FROM public."Task_work_sessions" WHERE task_id=${manual.id}`),'0')
  const pre=await command(8,'create',{title:'Prerequisite'}),blocked=await command(8,'create',{title:'Needs prerequisite'})
  const bound=await command(8,'dependency',{task_id:blocked.id,version:blocked.version,depends_on_task_id:pre.id})
- await denied(command(8,'mark_completed',{task_id:blocked.id,version:bound.version,confirmed:true}),/DEPENDENCY_INCOMPLETE/)
+ await denied(command(8,'status',{task_id:blocked.id,version:bound.version,status:'in_progress'}),/DEPENDENCY_INCOMPLETE/)
  const chosen=await command(8,'create',{title:'Chosen start',estimated_minutes:1,planned_date:today})
  const startedChosen=await command(8,'start_task',{task_id:chosen.id,version:chosen.version})
  eq(startedChosen.status,'in_progress')
  eq(await sql(`SELECT count(*) FROM public."Task_work_sessions" WHERE task_id=${chosen.id} AND ended_at IS NULL`),'1')
  const other=await command(8,'create',{title:'Other own task',estimated_minutes:1,planned_date:today})
  await denied(command(8,'start_task',{task_id:other.id,version:other.version}),/ACTIVE_TASK_EXISTS/)
- await command(8,'mark_completed',{task_id:other.id,version:other.version,confirmed:true})
+ await walk(8,other.id)
  eq((await rpc(8,'tasks_work_state')).current.id,chosen.id)
  const pausedChosen=await command(8,'pause',{task_id:chosen.id,version:startedChosen.version})
- const completedPaused=await command(8,'mark_completed',{task_id:chosen.id,version:pausedChosen.version,confirmed:true})
+ eq(pausedChosen.status,'in_progress') // Stage 3: the legacy pause stops the timer only
+ const completedPaused=await walk(8,chosen.id)
  eq(completedPaused.actual_minutes,pausedChosen.actual_minutes)
  const raceTask=await command(8,'create',{title:'Completion concurrency'})
- const raceResults=await Promise.allSettled([command(8,'mark_completed',{task_id:raceTask.id,version:1,confirmed:true}),command(8,'mark_completed',{task_id:raceTask.id,version:1,confirmed:true})])
+ const raceResults=await Promise.allSettled([command(8,'status',{task_id:raceTask.id,version:1,status:'in_progress'}),command(8,'status',{task_id:raceTask.id,version:1,status:'in_progress'})])
  eq(raceResults.filter(r=>r.status==='fulfilled').length,1)
- eq(await sql(`SELECT count(*) FROM public."Task_events" WHERE task_id=${raceTask.id} AND event_type='TASK_COMPLETED'`),'1')
+ eq(await sql(`SELECT count(*) FROM public."Task_events" WHERE task_id=${raceTask.id} AND event_type='TASK_STATUS_CHANGED'`),'1')
  // Execution preview is read-only and uses the same authoritative queue selector.
  await sql('UPDATE public."Employees" SET location_id=1 WHERE id=11')
  const firstExec=await command(11,'create',{title:'Execution first',estimated_minutes:1,planned_date:today,priority:'high'})
@@ -293,15 +300,15 @@ try {
  eq(await sql(`SELECT count(*) FROM public."Task_work_sessions" WHERE task_id=${firstExec.id}`),'0')
  const shiftArgs=literal({location_id:1,module:'tasks'}),shift=await rpc(11,'worktime_command',`'start',${shiftArgs},'${randomUUID()}'`)
  eq((await rpc(11,'worktime_command',`'start',${shiftArgs},'${randomUUID()}'`)).shift_id,shift.shift_id)
- const executionStart=await command(11,'start_task',{task_id:firstExec.id,version:firstExec.version})
+ await command(11,'start_task',{task_id:firstExec.id,version:firstExec.version})
  eq((await rpc(11,'tasks_execution_state')).current.id,firstExec.id)
  assert.ok((await rpc(11,'tasks_execution_state')).session_started_at);checks++
  await denied(rpc(11,'worktime_command',`'end',${literal({shift_id:shift.shift_id,module:'tasks'})},'${randomUUID()}'`),/UNFINISHED_WORK/)
- eq(await command(11,'complete',{task_id:firstExec.id,version:executionStart.version,advance:false}),null)
+ await walk(11,firstExec.id);await stopTimer(11,firstExec.id)
  const nextExec=await rpc(11,'tasks_execution_state');eq(nextExec.current,null);eq(nextExec.next.id,secondExec.id)
  eq(await sql('SELECT count(*) FROM public."Task_work_sessions" WHERE employee_id=11 AND ended_at IS NULL'),'0')
- const secondStart=await command(11,'start_task',{task_id:secondExec.id,version:secondExec.version})
- await command(11,'complete',{task_id:secondExec.id,version:secondStart.version,advance:false})
+ await command(11,'start_task',{task_id:secondExec.id,version:secondExec.version})
+ await walk(11,secondExec.id);await stopTimer(11,secondExec.id)
  eq((await rpc(11,'tasks_execution_state')).next,null)
  await rpc(11,'worktime_command',`'end',${literal({shift_id:shift.shift_id,module:'tasks'})},'${randomUUID()}'`)
  eq(await sql('SELECT count(*) FROM public."Work_shifts" WHERE employee_id=11 AND ended_at IS NULL'),'0')
@@ -328,7 +335,8 @@ try {
  await denied(rpc(6,'tasks_schedule_capacity',`8,'${freeDay}','${freeDay}'`),/TASKS_DENIED/)
  await denied(rpc(6,'tasks_report_activity',`8,'${freeDay}','${freeDay}'`),/TASKS_DENIED/)
  // A no-event day can be planned and offered by the existing queue.
- await sql(`DELETE FROM public."Schedule_events" WHERE employee_id=11; UPDATE public."Tasks" SET status='cancelled',completed_at=NULL WHERE assigned_to_employee_id=11; UPDATE public."Task_work_sessions" SET ended_at=clock_timestamp() WHERE employee_id=11 AND ended_at IS NULL; DELETE FROM public."Task_work_contexts" WHERE employee_id=11;`)
+ // fixture reset by the database owner: the Stage 3 status rules are bypassed explicitly (system write)
+ await sql(`SET app.task_status_system='on'; DELETE FROM public."Schedule_events" WHERE employee_id=11; UPDATE public."Tasks" SET status='cancelled',completed_at=NULL WHERE assigned_to_employee_id=11; UPDATE public."Task_work_sessions" SET ended_at=clock_timestamp() WHERE employee_id=11 AND ended_at IS NULL; DELETE FROM public."Task_work_contexts" WHERE employee_id=11;`)
  const implicitTask=await command(11,'create',{title:'Default day queue',estimated_minutes:1,planned_date:today})
  eq((await rpc(11,'tasks_work_state')).capacity_minutes,360)
  eq((await command(11,'next',{})).id,implicitTask.id)

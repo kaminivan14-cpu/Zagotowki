@@ -34,10 +34,10 @@ test('РБ-020 trash: who, when, days left, parent context, restore with confirm
   { id: 41, root_task_id: 7, title: 'Видалений проєкт', subtasks: 3, deleted_at: '2030-10-01T10:00:00Z', purge_at: '2030-10-31T10:00:00Z', days_left: 12, deleted_by: person(8, 'Іван'), parent: { id: 2, title: 'Батько', active: false }, can_restore: true },
  ] }
  const { commands } = await setup(page, { overrides: { tasks_trash: () => trash } })
- await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Видалені завдання', exact: true }).click()
- await expect(page.getByRole('heading', { name: 'Видалені завдання' })).toBeVisible()
+ await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Кошик', exact: true }).click()
+ await expect(page.getByRole('heading', { name: 'Кошик' })).toBeVisible() // Stage 3 (РБ-036) name of the same screen
  const r = page.locator('.task-trash-table tbody tr'); await expect(r).toHaveCount(1)
- await expect(r).toContainText('Видалений проєкт'); await expect(r).toContainText('підзавдань: 3'); await expect(r).toContainText('Іван'); await expect(r).toContainText('12 дн.')
+ await expect(r).toContainText('Видалений проєкт'); await expect(r.locator('td').nth(1)).toHaveText('3'); await expect(r).toContainText('Іван'); await expect(r).toContainText('12 дн.')
  await expect(r).toContainText('відновиться як кореневе')
  await r.getByRole('button', { name: 'Відновити', exact: true }).click()
  const dlg = page.getByRole('dialog').filter({ hasText: 'Відновити завдання?' }); await expect(dlg).toContainText('разом із 3 підзавданнями')
@@ -57,9 +57,10 @@ for (const width of [1024, 1440, 375])
  test(`РБ-020 trash: long titles truncate, the table fits, restore stays visible (${width})`, async ({ page }) => {
   const long = '[DISPOSABLE 2026-11-21 maintenance check] D3 recently deleted: must stay in the trash and keep every detail visible'
   const item = (id, title, parent) => ({ id, root_task_id: id + 100, title, subtasks: 0, deleted_at: '2030-10-01T10:00:00Z', purge_at: '2030-10-31T10:00:00Z', days_left: 27, deleted_by: person(1, 'UAT Administrator'), parent, can_restore: true })
-  const trash = { all: true, items: [item(1, long, { id: 2, title: `Батьківське завдання з дуже довгою назвою ${long}`, active: true }), item(2, 'TTest1', null)] }
+  // the long title is the newest deletion, so it is the first row (Stage 3: newest first)
+  const trash = { all: true, items: [{ ...item(1, long, { id: 2, title: `Батьківське завдання з дуже довгою назвою ${long}`, active: true }), deleted_at: '2030-10-02T10:00:00Z' }, item(2, 'TTest1', null)] }
   await setup(page, { width, overrides: { tasks_trash: () => trash } })
-  await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Видалені завдання', exact: true }).click()
+  await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Кошик', exact: true }).click()
   const title = page.locator('.task-trash-table tbody tr').first().locator('.task-trash-title')
   await expect(title).toHaveAttribute('title', `#101 ${long}`)
   if (width < 600) { expect(await layoutIssues(page)).toEqual([]); return } // the table scrolls inside its own region on phones

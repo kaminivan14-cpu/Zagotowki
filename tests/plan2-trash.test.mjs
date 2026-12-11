@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { uid } from './helpers/audit-db.mjs'
 import { workDatabase } from './helpers/work-db.mjs'
+import { completeTask } from './helpers/stage3.mjs'
 
 // Plan 2 Stage 2 (task2.md РБ-020, У-010, У-011) on the real migration chain in PGlite.
 // 2 reports to the director (4) so the director can read 2's and 5's tasks.
@@ -83,7 +84,7 @@ test('РБ-020 cascade: exact server count, every level soft-deleted, gone from 
 test('РБ-020 in-progress work blocks a cascade; nothing changes', async t => {
  const h = await workDatabase(extra); t.after(() => h.db.close()); const { as, cmd, sql } = h
  await as(2); const p = await cmd('create', { title: 'P' }); const c = await cmd('create', { title: 'C', parent_task_id: p.id, assigned_to_employee_id: 2 })
- await sql(`UPDATE public."Tasks" SET status='paused' WHERE id=$1`, [c.id]); await as(2)
+ await sql(`INSERT INTO public."Task_work_sessions"(task_id,employee_id) VALUES($1,2)`, [c.id]); await as(2) // Stage 3: «busy» = a running timer
  const v = (await h.details(p.id)).task.version
  await assert.rejects(cmd('delete', { task_id: p.id, version: v }), /TASK_STATE_CONFLICT/)
  assert.equal((await sql('SELECT count(*)::int n FROM public."Tasks" WHERE deleted_at IS NOT NULL'))[0].n, 0)
@@ -98,7 +99,7 @@ test('РБ-020 trash and restore: visibility, exact hierarchy, statuses, comment
  const fileId = randomUUID(), key = `${uid(2)}/${fileId}`
  await db.exec(`RESET ROLE; INSERT INTO storage.objects(bucket_id,name,metadata) VALUES('tasks-private','${key}','{"mimetype":"image/png","size":12}')`); await as(2)
  await cmd('file_register', { id: fileId, object_key: key, name: 'photo.png', mime: 'image/png', size_bytes: 12, task_id: x.c.id })
- await cmd('mark_completed', { task_id: x.d.id, version: x.d.version, confirmed: true })
+ await completeTask(cmd, x.d.id, x.d.version)
  const idea = await cmd('create', { title: 'Backlog leaf', status: 'backlog', parent_task_id: x.b.id })
  const eventsBefore = (await details(x.c.id)).events.length
  const root = (await details(x.root.id)).task
@@ -119,8 +120,8 @@ test('РБ-020 trash and restore: visibility, exact hierarchy, statuses, comment
  await assert.rejects(cmd('trash_restore', { deletion_id: del.deletion_id }), /TRASH_NOT_RESTORABLE/)
  const rows = await sql('SELECT id,parent_task_id,status,deleted_at,deletion_id FROM public."Tasks" WHERE id=ANY($1) ORDER BY id', [[x.root.id, x.a.id, x.b.id, x.c.id, x.d.id, idea.id]])
  assert.deepEqual(rows.map(z => [z.id, z.parent_task_id, z.status, z.deleted_at, z.deletion_id]), [
-  [x.root.id, null, 'unplanned', null, null], [x.a.id, x.root.id, 'unplanned', null, null], [x.b.id, x.root.id, 'unplanned', null, null],
-  [x.c.id, x.a.id, 'unplanned', null, null], [x.d.id, x.c.id, 'completed', null, null], [idea.id, x.b.id, 'backlog', null, null]])
+  [x.root.id, null, 'todo', null, null], [x.a.id, x.root.id, 'todo', null, null], [x.b.id, x.root.id, 'todo', null, null],
+  [x.c.id, x.a.id, 'todo', null, null], [x.d.id, x.c.id, 'completed', null, null], [idea.id, x.b.id, 'backlog', null, null]])
  await as(2)
  const d = await details(x.c.id)
  assert.equal(d.events.find(e => e.event_type === 'COMMENT_ADDED').metadata.text, 'Keep me')
@@ -203,7 +204,7 @@ test('D-1 / РБ-020 counters: a trashed completed task leaves «completed today
  await as(2); const task = await cmd('create', { title: 'Done today', assigned_to_employee_id: 2 })
  const today = (await h.sql('SELECT app_private.task_today()::text d'))[0].d
  await as(2); const planned = await cmd('plan', { task_id: task.id, version: task.version, planned_date: today, reason: 'x' })
- await cmd('mark_completed', { task_id: task.id, version: planned.version, confirmed: true })
+ await completeTask(cmd, task.id, planned.version)
  const state = async () => (await rpc('tasks_execution_state')).completed_today
  const day = async () => { const p = await rpc('tasks_planning', [2, today, today, 0]); return [p.days[0].task_count, p.tasks.some(x => x.id === task.id)] }
  assert.equal(await state(), 1); assert.deepEqual(await day(), [1, true])

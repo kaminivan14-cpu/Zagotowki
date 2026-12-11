@@ -52,6 +52,8 @@ async function setup(page,{admin=true,accessError=false,manager=false,saveError=
    if(a==='process_launch'){const v=versions.find(v=>v.id===p.version_id);instances.push({id:instances.length+1,version_id:v.id,number:v.number,name:v.definition.name,owner_employee_id:1,starts_on:p.starts_on,tasks:v.definition.stages.flatMap(s=>s.tasks.map((t,i)=>({id:i+10,title:t.title,status:'planned',stage:s.name})))});data={instance_id:instances.length}}
   }
   else if(name==='tasks_notifications_unread')data=0
+  // Stage 3 (РБ-041): «Завдання» is the landing section, so the list loads first
+  else if(name==='tasks_list')data={items:[],total:0,matching:0,page:1,page_size:10,counts:{all:0,active:0,completed:0,overdue:0},views:{my:0,team:0,relevant:0,all:0},show_closed:false,team_available:false,assignees:[],departments:[]}
   else if(name==='tasks_notifications')data={items:[],unread:0,latest_id:null}
   else if(name==='tasks_parent_candidates')data=[]
   else if(name==='Locations')data=locations

@@ -25,8 +25,8 @@ for (const width of widths) {
  test(`responsive audit ${width}: trash`, async ({ page }) => {
   const trash = { all: true, items: [{ id: 41, root_task_id: 7, title: 'Видалений проєкт з дуже довгою назвою для перевірки переносу тексту', subtasks: 3, deleted_at: '2030-10-01T10:00:00Z', purge_at: '2030-10-31T10:00:00Z', days_left: 12, deleted_by: person(8, 'Іван'), parent: { id: 2, title: 'Батько', active: false }, can_restore: true }] }
   await setup(page, { width, overrides: { tasks_trash: () => trash } })
-  await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Видалені завдання', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Видалені завдання' })).toBeVisible()
+  await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Кошик', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Кошик' })).toBeVisible()
   expect(await layoutIssues(page)).toEqual([])
   await page.locator('.task-trash-table tbody tr').getByRole('button', { name: 'Відновити', exact: true }).click()
   await expect(page.getByRole('dialog').filter({ hasText: 'Відновити завдання?' })).toBeVisible()

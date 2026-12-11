@@ -1,5 +1,9 @@
 import {test,expect} from '@playwright/test'
 import {mkdir} from 'node:fs/promises'
+// Stage 3 (РБ-041): the «Робота» and «Планування» pages are retired — their routes resolve to «Завдання», so these
+// page-level scenarios cannot be reached from the UI any more. The components, RPCs and data are kept (dependency
+// report: docs/implementation/stage3-audit.md §4); re-enable this file if the pages come back.
+test.skip(true, 'РБ-041: page retired (route disabled), component kept')
 async function setup(page,{active=false,empty=false,critical=false}={}){
  const calls=[],user={id:'20000000-0000-4000-8000-000000000006',email:'execution@example.invalid',aud:'authenticated',role:'authenticated'},caps=['tasks.access','tasks.create.self','worktime.self']
  const exp=Math.floor(Date.now()/1000)+3600,b=v=>Buffer.from(JSON.stringify(v)).toString('base64url')
@@ -28,6 +32,8 @@ async function setup(page,{active=false,empty=false,critical=false}={}){
    data=current||{}
   }
   else if(name==='tasks_notifications_unread')data=0
+  // Stage 3 (РБ-041): «Завдання» is the landing section, so the list loads first
+  else if(name==='tasks_list')data={items:[],total:0,matching:0,page:1,page_size:10,counts:{all:0,active:0,completed:0,overdue:0},views:{my:0,team:0,relevant:0,all:0},show_closed:false,team_available:false,assignees:[],departments:[]}
   else if(name==='tasks_notifications')data={items:[],unread:0,latest_id:null}
   else if(name==='tasks_parent_candidates')data=[]
   else throw Error('Unexpected RPC '+name)

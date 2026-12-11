@@ -67,7 +67,7 @@ test('РБ-017/РБ-018: Show closed off by default, multi-select filters with c
  await expect(page.locator('.task-tree-row.is-closed', { hasText: 'Закрите' })).toHaveCount(1)
  await page.getByRole('button', { name: 'Фільтри', exact: true }).click()
  await page.getByRole('button', { name: 'Статус', exact: true }).click()
- await page.getByLabel('Backlog', { exact: true }).check(); await page.getByLabel('У роботі', { exact: true }).check(); await page.keyboard.press('Escape')
+ await page.getByLabel('Беклог', { exact: true }).check(); await page.getByLabel('В роботі', { exact: true }).check(); await page.keyboard.press('Escape')
  await expect(page.getByRole('button', { name: 'Статус (2)', exact: true })).toBeVisible()
  await page.getByRole('button', { name: 'Пріоритет', exact: true }).click(); await page.getByLabel('Високий', { exact: true }).check(); await page.getByLabel('Критичний', { exact: true }).check(); await page.keyboard.press('Escape')
  await expect.poll(() => lists().at(-1)).toMatchObject({ statuses: ['backlog', 'in_progress'], priorities: ['high', 'critical'], show_closed: true })
@@ -101,8 +101,9 @@ for (const width of [375, 1440]) test(`РБ-019 counters: one column for 1- and 
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('РБ-026: create a Backlog task without assignee and deadline; leaving Backlog asks for both', async ({ page }) => {
- const { commands } = await setup(page, { details: () => ({ task: row(3, 'Ідея', { status: 'backlog', assigned_to_employee_id: null, deadline_at: null }), assignee: null, creator: person(6, 'Олена'), ancestors: [], children: [], checklist: [], events: [], events_total: 1, permissions: { edit: true, assign: true, delete: true, checklist: true, checklist_toggle: true } }) })
+// Stage 3 (РБ-032): Backlog → До виконання is an ordinary status step (the server asks for an assignee first).
+test('РБ-026: create a Backlog task without assignee and deadline; leaving Backlog is the next status step', async ({ page }) => {
+ const { commands } = await setup(page, { details: () => ({ task: row(3, 'Ідея', { status: 'backlog', assigned_to_employee_id: null, deadline_at: null }), assignee: null, creator: person(6, 'Олена'), ancestors: [], children: [], checklist: [], events: [], events_total: 1, permissions: { status: true, cancel: true, edit: true, assign: true, delete: true, checklist: true, checklist_toggle: true } }) })
  await page.getByRole('button', { name: 'Створити завдання', exact: true }).first().click(); const d = page.getByRole('dialog')
  await d.getByLabel('Назва', { exact: true }).fill('Ідея на потім'); await d.getByLabel('Статус', { exact: true }).selectOption('backlog')
  await d.getByLabel('Виконавець', { exact: true }).selectOption(''); await d.locator('.tk-create-side .task-datetime-field input[type=text]').fill('')
@@ -111,11 +112,8 @@ test('РБ-026: create a Backlog task without assignee and deadline; leaving Bac
  const args = commands().find(c => c.p_action === 'create').p_args
  expect(args).not.toHaveProperty('assigned_to_employee_id'); expect(args).not.toHaveProperty('deadline_at'); expect(args).not.toHaveProperty('recurrence')
  await page.goto('/?task=3'); const w = page.getByRole('dialog')
- await w.getByRole('button', { name: 'Перевести в роботу', exact: true }).click()
- await w.locator('.task-backlog-form').getByLabel('Виконавець', { exact: true }).selectOption('8'); await w.locator('.task-backlog-form').getByLabel('Дедлайн', { exact: true }).fill('02.11.2030 10:00')
- await w.locator('.task-backlog-form').getByRole('button', { name: 'Перевести в роботу', exact: true }).click()
- await expect.poll(() => commands().find(c => c.p_action === 'set_backlog')?.p_args).toMatchObject({ task_id: 3, version: 3, backlog: false, assigned_to_employee_id: 8 })
- expect(commands().find(c => c.p_action === 'set_backlog').p_args.deadline_at).toMatch(/Z$|[+-]\d\d:\d\d$/)
+ await w.getByRole('button', { name: '→ До виконання', exact: true }).click()
+ await expect.poll(() => commands().find(c => c.p_action === 'status')?.p_args).toEqual({ task_id: 3, version: 3, status: 'todo' })
 })
 
 // Owner report 2026-11-24: long titles in «Залежності» (and the parent / breadcrumb buttons) showed only their middle —

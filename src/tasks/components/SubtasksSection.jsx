@@ -5,18 +5,22 @@ import TasksIcon from "./ui/TasksIcon";
 import TasksProgressBar from "./ui/TasksProgressBar";
 import PersonAvatar from "../employees/PersonAvatar";
 import { StatusBadge, PriorityBadge } from "./TaskBadges";
+import TaskStatusControl from "./TaskStatusControl";
 import QuickCreateInput from "./QuickCreateInput";
 import { instantLabel } from "../dateTime";
 // Direct subtasks of an open task (РБ-004, РБ-010): completed children hidden by default with a
 // toggle; progress always counts them. Quick create needs only a title.
-export default function SubtasksSection({ task, items: children = [], hidden = 0, progress, canCreate, run, busy, onOpen, zone }) {
+// D-106: each row's status is changed in place with the same selector as the task list (`onStatus`); rows from a server
+// without the selector fields (`can_status`) keep the plain badge.
+export default function SubtasksSection({ task, items: children = [], hidden = 0, progress, canCreate, run, busy, onOpen, onStatus, zone }) {
   const [showCompleted, setShowCompleted] = useState(false),
     [adding, setAdding] = useState(false);
   const completed = children.filter((c) => ["completed", "cancelled"].includes(c.status));
   const shown = showCompleted ? children : children.filter((c) => !["completed", "cancelled"].includes(c.status));
   const finished = ["completed", "cancelled"].includes(task.status) || task.deleted_at;
   return (
-    <div className="task-subtasks">
+    // РБ-030: no subtasks → one compact line «Підзавдань поки немає — Додати підзавдання»
+    <div className={`task-subtasks ${!children.length && !hidden && !adding ? "is-empty" : ""}`.trim()}>
       {(progress?.total > 0 || completed.length > 0) && (
       <div className="task-subtasks-head">
         <TasksProgressBar progress={progress} label={tr("Прогрес підзавдань")} />
@@ -38,7 +42,23 @@ export default function SubtasksSection({ task, items: children = [], hidden = 0
               <span className="task-tree-id">#{c.id}</span>
               <span className="tk-truncate">{c.title}</span>
             </button>
-            <StatusBadge status={c.status} />
+            {onStatus && "can_status" in c ? (
+              <TaskStatusControl
+                task={c}
+                perms={{ status: c.can_status, cancel: c.can_cancel }}
+                busy={busy}
+                checklistOpen={Number(c.checklist_open) || 0}
+                timeRecorded={Number(c.actual_minutes) > 0}
+                onSubmit={(status, reason) => onStatus(c, status, reason)}
+                errorAction={(code) =>
+                  ["SUBTASKS_INCOMPLETE", "DEPENDENCY_INCOMPLETE", "ASSIGNEE_REQUIRED"].includes(code)
+                    ? { label: tr("Відкрити підзавдання"), onClick: () => onOpen(c) }
+                    : null
+                }
+              />
+            ) : (
+              <StatusBadge status={c.status} />
+            )}
             <PriorityBadge priority={c.priority} />
             {c.assignee && (
               <span className="tk-person">
