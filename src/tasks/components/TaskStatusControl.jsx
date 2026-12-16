@@ -16,6 +16,8 @@ import useTasksDismissable from "./ui/useTasksDismissable";
 //  * reason    — optional comment for «Призупинено» / «Скасовано» (saved with the status event).
 //  * confirm   — completion: «У чек-листі N невиконаних пунктів. Все одно завершити?» and, when no time was recorded,
 //                the single line «Додатковий час не буде записано». The checklist never blocks (П-7).
+//  * backlog   — Stage 4 (У-039): moving a task with a deadline to Backlog clears the deadline only after confirmation
+//                («Дедлайн 20.12.2026 буде очищено…»); the change is then sent with `confirm: true`.
 //  * error     — a refused change is explained once, here, next to the control; a link leads to the section to fix
 //                (`errorAction`), «Повторити» only for technical failures.
 // The panel floats (portal, fixed position): opening it never moves the surrounding layout (РБ-030).
@@ -25,7 +27,7 @@ const business = (e) => /^(P0001|42501|23\d{3}|22\w{3})$/.test(e?.code || "");
 export default function TaskStatusControl({
   task,
   perms,
-  onSubmit, // async (status, reason) => null | error
+  onSubmit, // async (status, reason, opts) => null | error; opts = { confirm } for Backlog
   mode = "chip", // chip | next
   checklistOpen = 0,
   timeRecorded = true,
@@ -33,6 +35,7 @@ export default function TaskStatusControl({
   busy = false,
   errorAction, // (code) => { label, onClick } | null
   className = "",
+  zone,
 }) {
   useLocale();
   const [open, setOpen] = useState(false),
@@ -93,10 +96,10 @@ export default function TaskStatusControl({
     setStep(initial);
     setOpen(true);
   };
-  const submit = async (to, why) => {
+  const submit = async (to, why, opts) => {
     setSending(true);
     setFailure(null);
-    const err = await onSubmit(to, why?.trim() ? why.trim() : undefined);
+    const err = await onSubmit(to, why?.trim() ? why.trim() : undefined, opts);
     setSending(false);
     if (!err) {
       close();
@@ -112,6 +115,9 @@ export default function TaskStatusControl({
     if (needsReason(to)) {
       setStep("reason");
       if (!open) openPanel("reason");
+    } else if (to === "backlog" && (task.deadline_at || task.progress?.total > 0)) {
+      setStep("backlog");
+      if (!open) openPanel("backlog");
     } else if (to === "completed" && (checklistOpen > 0 || !timeRecorded)) {
       setStep("confirm");
       if (!open) openPanel("confirm");
@@ -231,6 +237,28 @@ export default function TaskStatusControl({
                 </div>
               </div>
             )}
+            {step === "backlog" && (
+              <div className="task-status-form">
+                {task.deadline_at && (
+                  <p>
+                    {tr("Дедлайн {date} буде очищено, бо в беклозі завдання не мають дедлайну. Перенести?", {
+                      date: new Intl.DateTimeFormat("uk-UA", { timeZone: zone || undefined, day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(task.deadline_at)),
+                    })}
+                  </p>
+                )}
+                {task.progress?.total > 0 && (
+                  <p className="tk-muted task-status-note">{tr("Підзавдання з того самого спринту перейдуть у беклог разом із ним; їхні дедлайни теж буде очищено.")}</p>
+                )}
+                <div className="task-status-buttons">
+                  <TasksButton size="sm" variant="ghost" onClick={close} disabled={sending}>
+                    {tr("Скасувати")}
+                  </TasksButton>
+                  <TasksButton size="sm" variant="primary" onClick={() => void submit("backlog", undefined, { confirm: true })} disabled={sending}>
+                    {tr("Перенести в беклог")}
+                  </TasksButton>
+                </div>
+              </div>
+            )}
             {step === "error" && failure && (
               <div className="task-status-form" role="alert">
                 <p className="task-status-error">
@@ -251,7 +279,7 @@ export default function TaskStatusControl({
                     </TasksButton>
                   )}
                   {!business(failure) && (
-                    <TasksButton size="sm" onClick={() => void submit(target, reason)} disabled={sending}>
+                    <TasksButton size="sm" onClick={() => void submit(target, reason, target === "backlog" ? { confirm: true } : undefined)} disabled={sending}>
                       {tr("Повторити")}
                     </TasksButton>
                   )}

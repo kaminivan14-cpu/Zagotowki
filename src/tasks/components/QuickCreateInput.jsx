@@ -4,7 +4,8 @@ import TasksButton from "./ui/TasksButton";
 import TasksIcon from "./ui/TasksIcon";
 // Title-only subtask creation (РБ-004). All other fields receive the ordinary server defaults.
 // The entered title survives a failed request so the user can retry.
-export default function QuickCreateInput({ parentId, run, busy, onCreated, onCancel, autoFocus = true, placeholder }) {
+// `extraArgs`: Stage 4 sprint views send `deadline_at: null` so the new subtask follows its parent's sprint (У-038).
+export default function QuickCreateInput({ parentId, run, busy, onCreated, onCancel, autoFocus = true, placeholder, extraArgs }) {
   const [title, setTitle] = useState(""),
     [saving, setSaving] = useState(false);
   async function submit(e) {
@@ -13,7 +14,7 @@ export default function QuickCreateInput({ parentId, run, busy, onCreated, onCan
     if (!text || saving) return;
     setSaving(true);
     try {
-      const created = await run("create", { title: text, parent_task_id: parentId });
+      const created = await run("create", { title: text, parent_task_id: parentId, ...(extraArgs || {}) });
       if (created) {
         setTitle("");
         onCreated?.(created);

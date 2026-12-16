@@ -29,6 +29,8 @@ import ChecklistSection from "./ChecklistSection";
 import DeleteTaskDialog from "./DeleteTaskDialog";
 import TaskSearchSelect from "./TaskSearchSelect";
 import "./task-workspace.css";
+import { useSprintMove } from "./useSprintMove";
+import { sprintTitle, sprintShort, localDay, deadlineOutsideSprint, isOverdue } from "../sprints";
 // One workspace for viewing and editing a task (РБ-012): header with breadcrumb/title/status/actions,
 // main column (description, subtasks, checklist, attachments, result, comments, activity) and a
 // properties column. Every previous action (start/done, plan, pause, assign, checklist, dependency,
@@ -106,7 +108,19 @@ export default function TaskDetailsDialog({
     [planning, setPlanning] = useState(!task.deepLink && !task.planned_date),
     // a refused / failed header action (timer, …): shown once, floating under the actions (no layout shift)
     [actionError, setActionError] = useState(null),
+    // Stage 4: the sprint list (Спринт field, РБ-046) and the «Перенести в спринт …?» prompt after a deadline change (П-21)
+    [sprints, setSprints] = useState(null),
+    [sprintPrompt, setSprintPrompt] = useState(null),
     [now] = useState(() => Date.now());
+  useEffect(() => {
+    let alive = true;
+    read("tasks_sprints")
+      .then((r) => alive && setSprints(r))
+      .catch(() => alive && setSprints(null));
+    return () => {
+      alive = false;
+    };
+  }, [revision]);
   useEffect(() => {
     let alive = true;
     read("tasks_details", { p_task: task.id })
@@ -161,7 +175,12 @@ export default function TaskDetailsDialog({
   const checklistOpen = d ? d.checklist.filter((c) => !c.completed).length : 0;
   // «Додатковий час не буде записано» only when no time was ever recorded on the task (no timer session)
   const timeRecorded = Boolean(d?.timer ? d.timer.sessions > 0 : Number(t?.actual_minutes) > 0);
-  const overdue = Boolean(t && t.deadline_at && Date.parse(t.deadline_at) < now && !final);
+  // РБ-050 / У-031: the shared overdue rule — never Done, Cancelled, On hold or Backlog
+  const overdue = Boolean(t && !t.deleted_at && isOverdue(t, now));
+  const sprintList = sprints?.sprints || [],
+    sprintsById = new Map(sprintList.map((s) => [s.id, s])),
+    currentSprint = d?.sprint || (t?.sprint_id ? sprintsById.get(t.sprint_id) : null);
+  const move = useSprintMove({ run, sprints: sprintList, today: sprints?.today, zone: context.settings.company_timezone, rowsById: t ? new Map([[t.id, t]]) : new Map() });
   // the assignee starts / stops the timer; a timer still running on a closed task can always be stopped (status changes
   // never stop it, У-023)
   const timerAllowed = Boolean(t && t.assigned_to_employee_id === context.employee_id && d.timer && (!final || d.timer.mine));
@@ -180,9 +199,10 @@ export default function TaskDetailsDialog({
           ? { label: tr("Обрати виконавця"), onClick: () => goTo("task-prop-assignee") }
           : null;
   // the open task and (D-106) each of its subtasks: same command, the subtask's own id / version
-  const changeStatus = async (status, reason, target = t) => {
+  // opts.confirm: Stage 4 (У-039) — the deadline is cleared on the way to Backlog only after confirmation
+  const changeStatus = async (status, reason, opts, target = t) => {
     let failure = null;
-    const ok = await run("status", { task_id: target.id, version: target.version, status, ...(reason ? { reason } : {}) }, { onError: (e) => (failure = e) });
+    const ok = await run("status", { task_id: target.id, version: target.version, status, ...(reason ? { reason } : {}), ...(opts?.confirm ? { confirm: true } : {}) }, { onError: (e) => (failure = e) });
     return ok ? null : failure || new Error("PENDING_OPERATION");
   };
   const runInline = async (action, args) => {
@@ -195,13 +215,32 @@ export default function TaskDetailsDialog({
   const update = (fields) =>
     run("update", { task_id: t.id, version: t.version, ...fields });
   const open = (child) => onDetails?.({ id: child.id, title: child.title });
-  const deadlineForm = (e) => {
+  const deadlineForm = async (e) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    let deadline;
     try {
-      void update({ deadline_at: localToInstant(f.get("deadline"), zone) });
+      deadline = f.get("deadline") ? localToInstant(f.get("deadline"), zone) : null; // Stage 4: a sprint task may have none
     } catch (err) {
       setError(errorText(err));
+      return;
+    }
+    const result = await update({ deadline_at: deadline });
+    // П-21: a deadline in another month offers the move («Так» / «Залишити»); the task never moves by itself
+    if (result && deadline && currentSprint && result.status !== "backlog" && !["completed", "cancelled"].includes(result.status)) {
+      const day = localDay(deadline, zone);
+      if (day < currentSprint.month_start || day > currentSprint.month_end) {
+        // the server creates a missing month together with the new deadline (У-036): read the list again for it
+        const fresh = await read("tasks_sprints").catch(() => null),
+          list = fresh?.sprints || sprintList;
+        if (fresh) setSprints(fresh);
+        const month = `${day.slice(0, 7)}-01`,
+          target = list.find((s) => s.month_start === month && s.state !== "completed"),
+          activeOne = list.find((s) => s.state === "active");
+        const dest = target || (activeOne && month < activeOne.month_start ? activeOne : null);
+        if (!dest || dest.id !== currentSprint.id)
+          setSprintPrompt({ task: result, sprint: dest, month: { year: Number(day.slice(0, 4)), month: Number(day.slice(5, 7)) } });
+      }
     }
   };
   return (
@@ -399,8 +438,9 @@ export default function TaskDetailsDialog({
                   run={run}
                   busy={busy}
                   onOpen={open}
-                  onStatus={t.deleted_at ? undefined : (child, status, reason) => changeStatus(status, reason, child)}
+                  onStatus={t.deleted_at ? undefined : (child, status, reason, opts) => changeStatus(status, reason, opts, child)}
                   zone={zone}
+                  sprintOf={sprints ? (child) => (child.sprint_id ? sprintShort(sprintsById.get(child.sprint_id)) : child.status === "backlog" ? tr("Беклог") : null) : undefined}
                 />
               </Section>
               {(d.checklist.length > 0 || (canChecklist && !final)) && (
@@ -485,6 +525,7 @@ export default function TaskDetailsDialog({
                 id="task-section-activity"
               >
                 <ActivityTimeline
+                  sprintPath={d.sprint_path}
                   events={d.events}
                   zone={zone}
                   people={people}
@@ -594,12 +635,17 @@ export default function TaskDetailsDialog({
                       className="tk-form task-inline-form"
                       onSubmit={deadlineForm}
                     >
+                      {overdue && (
+                        <span className="task-deadline-overdue" title={tr("Дедлайн минув; статус не змінюється")}>
+                          <TasksIcon name="clock" size={14} />
+                          <span className="sr-only">{tr("прострочено")}</span>
+                        </span>
+                      )}
                       <DateTimeInput
                         key={t.deadline_at}
                         aria-label={tr("Дедлайн")}
                         name="deadline"
                         type="datetime-local"
-                        required={!backlog}
                         defaultValue={
                           t.deadline_at ? toLocalInput(t.deadline_at, zone) : ""
                         }
@@ -609,9 +655,43 @@ export default function TaskDetailsDialog({
                       </TasksButton>
                     </form>
                   ) : (
-                    <span>{instantLabel(t.deadline_at, zone)}</span>
+                    <span className={overdue ? "task-deadline-overdue" : undefined}>
+                      {overdue && <TasksIcon name="clock" size={14} />} {instantLabel(t.deadline_at, zone)}
+                      {overdue && <span className="sr-only">{tr("прострочено")}</span>}
+                    </span>
                   )}
                 </Property>
+                {sprints && (
+                  <Property label={tr("Спринт")} icon="flag" id="task-prop-sprint">
+                    <span className="task-sprint-prop">
+                      <strong>{currentSprint ? sprintTitle(currentSprint) : backlog ? tr("Беклог") : final ? tr("До спринтів") : "—"}</strong>
+                      {d.sprint_transfer_count > 0 && <span className="sprint-transfer">↪ {d.sprint_transfer_count}</span>}
+                      {currentSprint && deadlineOutsideSprint({ ...t, overdue }, currentSprint, zone) && (
+                        <span className="sprint-deadline-warning" title={tr("Дедлайн поза місяцем спринту «{name}»", { name: sprintTitle(currentSprint) })}>
+                          <TasksIcon name="alert" size={13} /> {tr("дедлайн поза місяцем спринту")}
+                        </span>
+                      )}
+                      {editable && !t.deleted_at && (
+                        <select
+                          aria-label={tr("Перемістити в спринт")}
+                          value=""
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (v) void move.request([t.id], v === "backlog" ? "backlog" : Number(v));
+                          }}
+                        >
+                          <option value="">{tr("Перемістити в спринт…")}</option>
+                          {move.targets.filter((s) => s.id !== currentSprint?.id).map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {sprintTitle(s)}
+                            </option>
+                          ))}
+                          {!backlog && !(t.recurring_template_id || ["recurring", "process"].includes(t.source_type)) && <option value="backlog">{tr("Беклог")}</option>}
+                        </select>
+                      )}
+                    </span>
+                  </Property>
+                )}
                 <Property label={tr("Орієнтовний час")} icon="clock">
                   {editable ? (
                     <form
@@ -962,6 +1042,26 @@ export default function TaskDetailsDialog({
             </aside>
           </div>
         </div>
+      )}
+      {move.dialog}
+      {sprintPrompt && (
+        <TasksConfirmationDialog
+          title={tr("Перенести в спринт {name}?", { name: sprintTitle(sprintPrompt.sprint || sprintPrompt.month) })}
+          text={
+            sprintPrompt.sprint
+              ? tr("Новий дедлайн в іншому місяці, ніж спринт «{current}». Статус і дедлайн не зміняться.", { current: currentSprint ? sprintTitle(currentSprint) : "—" })
+              : tr("Спринт цього місяця ще створюється планувальником (кілька хвилин). Перенесіть завдання пізніше з поля «Спринт».")
+          }
+          confirmLabel={sprintPrompt.sprint ? tr("Так") : tr("Зрозуміло")}
+          cancelLabel={tr("Залишити")}
+          informational={!sprintPrompt.sprint}
+          onConfirm={() => {
+            const p = sprintPrompt;
+            setSprintPrompt(null);
+            if (p.sprint) void run("sprint_move", { task_id: p.task.id, version: p.task.version, sprint: p.sprint.id });
+          }}
+          onCancel={() => setSprintPrompt(null)}
+        />
       )}
       {confirm === "cancel" && t && (
         <TasksConfirmationDialog

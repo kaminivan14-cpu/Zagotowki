@@ -27,7 +27,9 @@ test('selector: five primary statuses, divider, special ones; refused choices di
  assert.deepEqual(o.special.map(x => x.value), ['on_hold', 'cancelled'])
  const by = Object.fromEntries([...o.primary, ...o.special].map(x => [x.value, x]))
  assert.equal(by.in_progress.current, true)
- assert.equal(by.review.disabled, false); assert.equal(by.todo.disabled, false); assert.equal(by.backlog.disabled, false)
+ assert.equal(by.review.disabled, false); assert.equal(by.todo.disabled, false)
+ assert.equal(by.backlog.reason, 'BACKLOG_ACTIVE_STATE') // Stage 4 П-22: back to «До виконання» first
+ assert.equal(statusOptions({ status: 'todo' }, { status: true }).primary[0].disabled, false)
  assert.equal(by.completed.reason, 'STATUS_SKIP')
  assert.equal(by.on_hold.disabled, false)
  assert.equal(by.cancelled.reason, 'STATUS_CANCEL_DENIED') // П-9: no cancel right

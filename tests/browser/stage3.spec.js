@@ -11,18 +11,18 @@ const details = (task, extra = {}) => () => ({
 })
 const sidebar = page => page.getByRole('navigation', { name: 'Розділи роботи' })
 
-test('РБ-041 / РБ-036: sidebar order, the trash stays in the account menu, retired pages resolve to «Завдання»', async ({ page }) => {
+test('РБ-048 / У-042 (Stage 4, changes РБ-041): sidebar order, «Кошик» only in the account menu, old pages resolve to their successors', async ({ page }) => {
  const { calls } = await setup(page, { caps: ['processes.read'], overrides: { tasks_processes: () => ({ templates: [], versions: [], instances: [], positions: [] }), organization_structure: () => null } })
- await expect(sidebar(page).getByRole('button')).toHaveText(['Завдання', 'Періодичні завдання', 'Процеси'])
- await expect(page.locator('.work-sidebar').getByRole('button', { name: 'Кошик', exact: true })).toHaveCount(0) // owner decision 2026-12-10
+ await expect(sidebar(page).getByRole('button')).toHaveText(['Активний спринт', 'Планування завдань', 'Періодичні завдання', 'Процеси'])
+ await expect(page.locator('.work-sidebar').getByRole('button', { name: 'Кошик', exact: true })).toHaveCount(0) // owner decisions 2026-12-10 / 2026-12-16
  for (const name of ['Робота', 'Планування']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
- for (const view of ['work', 'planning', 'orders']) {
+ for (const [view, section, url] of [['work', 'Активний спринт', /^[^?]*$/], ['planning', 'Планування завдань', /view=tasks/], ['tasks', 'Планування завдань', /view=tasks/], ['orders', 'Активний спринт', /^[^?]*$/]]) {
   await page.goto(`/?view=${view}`)
-  await expect(sidebar(page).getByRole('button', { name: 'Завдання', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page).not.toHaveURL(/view=/)
+  await expect(sidebar(page).getByRole('button', { name: section, exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(url)
  }
  await page.goto('/?view=recurring'); await expect(sidebar(page).getByRole('button', { name: 'Періодичні завдання', exact: true })).toHaveAttribute('aria-pressed', 'true')
- await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Кошик', exact: true }).click()
+ await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.locator('.work-header').getByRole('button', { name: 'Кошик', exact: true }).click()
  await expect(page.getByRole('heading', { name: 'Кошик' })).toBeVisible(); await expect(page).toHaveURL(/view=trash/)
  expect(calls.some(c => c.name === 'tasks_planning')).toBe(false)
 })
@@ -33,7 +33,7 @@ test('РБ-040: /robota/ shows only Work (no module selector, no «Модулі�
  await expect(page).toHaveURL(/\/robota\/$/)
  await expect(page.getByRole('button', { name: 'Модулі', exact: true })).toHaveCount(0)
  await expect(page.getByRole('heading', { name: 'Оберіть модуль' })).toHaveCount(0)
- await expect(sidebar(page).getByRole('button', { name: 'Завдання', exact: true })).toHaveAttribute('aria-pressed', 'true')
+ await expect(sidebar(page).getByRole('button', { name: 'Активний спринт', exact: true })).toHaveAttribute('aria-pressed', 'true') // Stage 4 start page (У-053)
  // profile, language, notifications and settings stay available inside Work
  await expect(page.getByRole('banner').getByLabel('Мова', { exact: true })).toBeVisible()
  await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click()
@@ -172,9 +172,11 @@ test('РБ-033: multi-select assignee / department filters with search, «Не �
  await page.getByRole('button', { name: 'Відділ', exact: true }).click()
  await expect(page.locator('.task-multi-panel')).toContainText('Старий відділ (архів)')
  await page.locator('.task-multi-panel').getByLabel('Маркетинг', { exact: true }).check(); await page.keyboard.press('Escape')
- await expect.poll(() => lists().at(-1)).toMatchObject({ assignees: [6, 'none'], departments: [1] })
+ // Stage 4: the planning page applies the РБ-033 filters to its rows; the chips name the same selection
+ await expect(page.locator('.task-filter-chips')).toContainText('Виконавець: Олена, Не вказано'); await expect(page.locator('.task-filter-chips')).toContainText('Відділ: Маркетинг')
+ expect(lists().length).toBe(0)
  await page.locator('.task-filter-chips').getByRole('button', { name: 'Скинути фільтри', exact: true }).click()
- await expect.poll(() => lists().at(-1)).not.toHaveProperty('assignees')
+ await expect(page.locator('.task-filter-chips')).toHaveCount(0)
 })
 
 test('РБ-037: Recurring Tasks choose the view from the title like «Завдання» (default «Мої», counters, session memory)', async ({ page }) => {
@@ -224,7 +226,7 @@ for (const width of [375, 768, 1024])
 test('РБ-036: Trash search by name or deletion date; sort by name (А → Я, Я → А) and by deletion date', async ({ page }) => {
  const item = (id, title, at) => ({ id, root_task_id: id + 100, title, subtasks: 0, deleted_at: at, purge_at: '2030-11-01T10:00:00Z', days_left: 20, deleted_by: person(6, 'Олена'), can_restore: true, parent: null })
  await setup(page, { overrides: { tasks_trash: () => ({ all: true, items: [item(1, 'Бета', '2030-10-03T10:00:00Z'), item(2, 'альфа', '2030-10-01T10:00:00Z'), item(3, 'Ґанок', '2030-10-02T10:00:00Z'), item(4, 'Яблуко', '2030-10-04T10:00:00Z')] }) } })
- await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Кошик', exact: true }).click()
+ await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.locator('.work-header').getByRole('button', { name: 'Кошик', exact: true }).click()
  const titles = () => page.locator('.task-trash-table tbody .task-crumb-text').allTextContents()
  const head = page.locator('.task-trash-table thead'), sortBy = name => head.getByRole('button', { name, exact: true })
  const header = name => head.locator('th').filter({ has: page.getByRole('button', { name, exact: true }) })

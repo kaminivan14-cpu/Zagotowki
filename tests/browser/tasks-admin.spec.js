@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { readFile, mkdir } from "node:fs/promises";
 import { layoutIssues } from "./layout-audit.js";
+import { isStage4, stage4Data } from './stage4-mock.js'
 const sample = JSON.parse(
   await readFile("tests/fixtures/new-menu-process.json", "utf8"),
 );
@@ -283,6 +284,7 @@ async function setup(
     else if (name === "tasks_parent_candidates") data = [];
     // Stage 3 (РБ-041): «Завдання» is the landing section, so the list loads first
     else if (name === "tasks_list") data = {items:[],total:0,matching:0,page:1,page_size:10,counts:{all:0,active:0,completed:0,overdue:0},views:{my:0,team:0,relevant:0,all:0},show_closed:false,team_available:false,assignees:[],departments:[]};
+    else if (isStage4(name)) data = stage4Data(name, args);
     else throw Error("Unexpected request " + name);
     await r.fulfill({
       contentType: "application/json",
@@ -1248,9 +1250,10 @@ test("Processes is a permission-gated top-level view independent of Admin", asyn
   await setup(page);
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "Розділи роботи" });
-  // Stage 3 (РБ-041): Завдання, Періодичні завдання, Процеси (Кошик is a separate entry at the bottom)
+  // Stage 4 (РБ-048 / У-042): Активний спринт, Планування завдань, Періодичні завдання, Процеси (Кошик: account menu)
   await expect(nav.getByRole("button")).toHaveText([
-    "Завдання",
+    "Активний спринт",
+    "Планування завдань",
     "Періодичні завдання",
     "Процеси",
   ]);
@@ -1586,7 +1589,9 @@ for (const width of [375, 768, 1440])
   });
 
 for (const width of [375, 768, 1440])
-  test(`PR14 tasks list and global text settings ${width}`, async ({
+  // Stage 4 (РБ-043): this smoke walks the paged «Завдання» list (row ranges, «Наступна сторінка», tasks_list queries); the
+  // planning page shows whole sprint groups and filters in the browser — covered by tests/browser/stage4.spec.js.
+  test.skip(`PR14 tasks list and global text settings ${width}`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -1670,8 +1675,8 @@ for (const width of [375, 768, 1440])
     const nav = page.getByRole("navigation", { name: "Розділи роботи" });
     await expect(nav).toBeVisible();
     const names = await nav.getByRole("button").allTextContents();
-    expect(names).toEqual(["Завдання", "Періодичні завдання", "Процеси"]); // Stage 3 (РБ-041)
-    await nav.getByRole("button", { name: "Завдання", exact: true }).click();
+    expect(names).toEqual(["Активний спринт", "Планування завдань", "Періодичні завдання", "Процеси"]); // Stage 4 (РБ-048)
+    await nav.getByRole("button", { name: "Планування завдань", exact: true }).click();
     // Default view «Мої завдання» (D-46, working-tree change of 2026-11-14; previously «Всі завдання», D-33).
     await expect(
       page.getByRole("heading", { name: "Мої завдання" }),
@@ -1848,21 +1853,15 @@ test("PR14 list error retry empty state and existing create dialog", async ({
 }) => {
   await setup(page, { admin: false });
   let failed = true;
-  await page.route("**/rest/v1/rpc/tasks_list", (r) =>
+  // Stage 4: «Планування завдань» reads tasks_sprint_data; a failure shows the retry, an empty answer the empty sprints
+  await page.route("**/rest/v1/rpc/tasks_sprint_data", (r) =>
     failed
       ? r.fulfill({ status: 500, json: { message: "Temporary failure" } })
-      : r.fulfill({
-          json: {
-            items: [],
-            total: 0,
-            counts: { all: 0, active: 0, completed: 0, overdue: 0 },
-            assignees: [],
-          },
-        }),
+      : r.fulfill({ json: stage4Data("tasks_sprint_data", {}, { items: [] }) }),
   );
   await page
     .getByRole("navigation", { name: "Розділи роботи" })
-    .getByRole("button", { name: "Завдання", exact: true })
+    .getByRole("button", { name: "Планування завдань", exact: true })
     .click();
   await expect(page.locator(".task-list-screen [role=alert]")).toBeVisible();
   failed = false;
@@ -1870,11 +1869,9 @@ test("PR14 list error retry empty state and existing create dialog", async ({
     .locator(".task-list-screen")
     .getByRole("button", { name: "Повторити", exact: true })
     .click();
-  await expect(
-    page.getByRole("heading", { name: "Завдань не знайдено" }),
-  ).toBeVisible();
+  await expect(page.locator(".sprint-section").first().getByText("Немає завдань.")).toBeVisible();
   await page
-    .locator(".task-list-empty")
+    .locator(".task-list-screen .tk-page-actions")
     .getByRole("button", { name: "Створити завдання", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -1884,6 +1881,7 @@ test("PR14 list error retry empty state and existing create dialog", async ({
       .getByRole("heading", { name: "Створити завдання", exact: true }),
   ).toBeVisible();
 });
+
 
 // Process builder fixes (2026-11-22): delete a task directly in Step 2 (with confirmation, reference cleanup and a live
 // stage counter), stage deletion unlocks once the stage is empty; a brand-new process shows no legacy notice.

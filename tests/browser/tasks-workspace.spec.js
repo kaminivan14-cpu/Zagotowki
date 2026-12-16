@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test'
 test.use({locale:'en-US',timezoneId:'America/Los_Angeles'})
 import {mkdir} from 'node:fs/promises'
+import { isStage4, stage4Data } from './stage4-mock.js'
 const user={id:'20000000-0000-4000-8000-000000000006',email:'ui@example.test',aud:'authenticated',role:'authenticated'}
 async function setup(page,{scoped=true,empty=false,manual=false}={}){
  const calls=[],caps=['worktime.self','tasks.access','tasks.create.self',...(scoped?['tasks.schedule.manage','tasks.read.scope','tasks.report.scope']:[])],people=[{id:6,name:'Олена'},...(scoped?[{id:8,name:'Іван'}]:[])]
@@ -23,6 +24,7 @@ async function setup(page,{scoped=true,empty=false,manual=false}={}){
   else if(name==='tasks_schedule_capacity')body=Array.from({length:28},(_,i)=>({date:new Date(Date.parse(args.p_from+'T12:00Z')+i*86400000).toISOString().slice(0,10),capacity_minutes:schedule.some(e=>e.type==='day_off'&&e.starts_at.startsWith('2026-10-01'))?0:360}))
   else if(name==='tasks_report_activity')body={rows:empty?[]:[{date:args.p_from,task_id:1,title:'Перевірити документи',category_id:2,kind:'planned',actual_minutes:75},{date:args.p_from,task_id:2,title:'Терміновий запит',category_id:1,kind:'unplanned',actual_minutes:120},{date:args.p_to,task_id:3,title:'Історичні дані',category_id:null,kind:'unknown',actual_minutes:15}]}
   else if(name==='tasks_list')body=[{id:12,title:'Перевірити склад',version:1}]
+  else if(isStage4(name))body=stage4Data(name,args,{items:[{id:12,title:'Перевірити склад',version:1,status:'todo',priority:'medium'}],today:'2026-10-02'})
   else if(name==='tasks_parent_candidates')body=[{id:12,title:'Перевірити склад',status:'planned',parent_task_id:null,assignee:'Олена'}]
   else if(name==='tasks_notifications_unread')body=0
   else if(name==='tasks_notifications')body={items:[],unread:0,latest_id:null}
@@ -33,7 +35,7 @@ async function setup(page,{scoped=true,empty=false,manual=false}={}){
    body={id:20,version:version++,title:args.p_args.title||'Завдання',status:'unplanned'}
   }else body=[]
   return route.fulfill({contentType:'application/json',body:JSON.stringify(body)})
- });await page.goto('/');await expect(page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true})).toBeVisible();return calls
+ });await page.goto('/');await expect(page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true})).toBeVisible();return calls
 }
 async function shot(page,name){await mkdir('tmp/tasks-workspace.local',{recursive:true});await page.screenshot({path:`tmp/tasks-workspace.local/${name}.png`,fullPage:true})}
 // TODO: Schedule and Reports are hidden and their routes disabled (У-006); these checks stay for the day they return.
@@ -55,7 +57,7 @@ for(const width of [375,768,1024,1440])test(`wide task editor keeps every field 
  await page.getByRole('button',{name:'Створити завдання',exact:true}).first().click();await dialog.getByLabel('Назва',{exact:true}).fill('Нова перевірка');await dialog.getByLabel('Орієнтовний час, хв',{exact:true}).fill('60');await dialog.getByRole('combobox',{name:'Категорія',exact:true}).selectOption('2');await dialog.getByRole('combobox',{name:'Пріоритет',exact:true}).selectOption('high');await dialog.getByLabel('Дедлайн',{exact:true}).fill('05.10.2026 16:00');await expect(dialog.getByLabel('Дедлайн',{exact:true})).toHaveValue('05.10.2026 16:00');await shot(page,`create-${width}`)
  await dialog.getByRole('button',{name:'Додати пункт',exact:true}).click();await dialog.getByLabel('Пункт 1',{exact:true}).fill('Перевірити');await dialog.getByRole('button',{name:'Додати підзавдання',exact:true}).click();await dialog.getByLabel('Підзавдання 1',{exact:true}).fill('Дочірнє');await dialog.getByLabel('Пошук завдань',{exact:true}).fill('склад');await dialog.getByRole('option',{name:/Перевірити склад/}).click();await expect(dialog.getByText('Перевірити склад',{exact:true})).toBeVisible();await dialog.getByRole('button',{name:'Створити',exact:true}).click();await expect(dialog).toHaveCount(0)
  const create=calls.find(c=>c.args.p_action==='create').args.p_args;expect(create.estimated_minutes).toBe(60);expect(create.deadline_is_hard).toBe(false);expect(create.deadline_at).toBe('2026-10-05T14:00:00.000Z');expect(create.category_id).toBe('2');expect(create.parent_task_id).toBeUndefined();expect(calls.filter(c=>c.args.p_action==='checklist_add')).toHaveLength(1);expect(calls.filter(c=>c.args.p_action==='dependency')).toHaveLength(1)
- const child=calls.filter(c=>c.args.p_action==='create')[1].args.p_args;expect(child).toEqual({title:'Дочірнє',parent_task_id:20})
+ const child=calls.filter(c=>c.args.p_action==='create')[1].args.p_args;expect(child).toEqual({title:'Дочірнє',parent_task_id:20,deadline_at:null}) // Stage 4 У-038: no deadline → the parent's sprint
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
 test.skip('scope and empty reports do not invent data',async({page})=>{const calls=await setup(page,{scoped:false,empty:true});await page.getByRole('button',{name:'Звіти',exact:true}).click();await expect(page.locator('.report-total')).toHaveText('0 год 00 хв');await expect(page.getByRole('button',{name:'Команда',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Експортувати'})).toBeDisabled();await page.getByRole('button',{name:'Графік',exact:true}).click();await expect(page.getByRole('button',{name:'+ Додати подію'})).toBeDisabled();expect(calls.filter(c=>c.name==='tasks_report_activity').every(c=>c.args.p_employee===6)).toBe(true)})

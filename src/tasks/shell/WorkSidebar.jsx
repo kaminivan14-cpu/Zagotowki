@@ -3,8 +3,8 @@ import TasksIcon from "../components/ui/TasksIcon";
 import TasksButton from "../components/ui/TasksButton";
 import { availableSections } from "./navigation";
 // Persistent vertical navigation (РБ-003). On narrow screens the same element becomes a bottom bar.
-// РБ-041 order: «Створити завдання», «Завдання», «Періодичні завдання», «Процеси». РБ-036 (owner, 2026-12-10): the trash
-// stays where it was — the account menu — and is not repeated in the sidebar.
+// Stage 4 РБ-048 / У-042 order: «Створити завдання», «Активний спринт», «Планування завдань», «Періодичні завдання»,
+// «Процеси». «Кошик» stays in the account menu only (owner decisions 2026-12-10 and 2026-12-16), not in the sidebar.
 function NavButton({ section, screen, onNavigate }) {
   return (
     <button
@@ -28,7 +28,7 @@ export default function WorkSidebar({ screen, onNavigate, onCreate, capabilities
       </div>
       <nav className="work-nav" aria-label={tr("Розділи роботи")}>
         {availableSections(capabilities).map((s) => (
-          <NavButton key={s.id} section={s} screen={screen} onNavigate={onNavigate} />
+          <NavButton key={s.id} section={s} screen={screen === "sprint_history" ? "tasks" : screen} onNavigate={onNavigate} />
         ))}
       </nav>
     </aside>

@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {readFile,mkdir} from 'node:fs/promises'
+import { isStage4, stage4Data } from './stage4-mock.js'
 const sample=JSON.parse(await readFile('tests/fixtures/new-menu-process.json','utf8'))
 async function setup(page,{admin=true,accessError=false,manager=false,saveError=null}={}){
  let invited=false;let orgVersions=[],orgAssignments=[{employee_id:6,department_id:1,manager_employee_id:1},{employee_id:8,department_id:1,manager_employee_id:6},{employee_id:9,department_id:1,manager_employee_id:8}],orgDirectors=[]
@@ -57,6 +58,7 @@ async function setup(page,{admin=true,accessError=false,manager=false,saveError=
   else if(name==='tasks_notifications')data={items:[],unread:0,latest_id:null}
   else if(name==='tasks_parent_candidates')data=[]
   else if(name==='Locations')data=locations
+  else if(isStage4(name))data=stage4Data(name,args,{employeeId:1})
   else throw Error('Unexpected request '+name)
   await r.fulfill({contentType:'application/json',body:JSON.stringify(data)})
  });await page.goto('/');return calls

@@ -20,7 +20,10 @@ test('forward one step at a time, no skipping (UI and API), backward to any earl
  const done = await move(cmd, task, 'completed')
  assert.equal(done.status, 'completed'); assert.ok(done.completed_at); assert.equal(done.checklist_open, 0)
  task = await move(cmd, done, 'review'); assert.equal(task.status, 'review'); assert.equal(task.completed_at, null)
- task = await move(cmd, task, 'backlog'); assert.equal(task.status, 'backlog') // backward to any earlier status
+ // Stage 4 П-22: Review / In progress / On hold never go back to Backlog; To do → Backlog does (deadline cleared after confirmation, У-039)
+ await assert.rejects(move(cmd, task, 'backlog'), /BACKLOG_ACTIVE_STATE/)
+ task = await move(cmd, task, 'todo'); assert.equal(task.status, 'todo') // backward to any earlier status
+ task = await move(cmd, task, 'backlog', { confirm: true }); assert.equal(task.status, 'backlog')
  await assert.rejects(move(cmd, task, 'in_progress'), /STATUS_SKIP/)
  task = await move(cmd, task, 'todo'); assert.equal((await fresh(task.id)).status, 'todo')
  await assert.rejects(move(cmd, task, 'planned'), /STATUS_INVALID/)
@@ -141,7 +144,10 @@ test('activity and notifications for status changes; assignee may move own task;
  assert.deepEqual(notes.map(n => n.recipient_employee_id), [2]) // the author, never the actor
  await sql(`UPDATE public."Tasks" SET source_type='recurring' WHERE id=$1`, [task.id])
  await as(2)
- await assert.rejects(move(cmd, await fresh(task.id), 'backlog'), /STATUS_BACKLOG_GENERATED/)
+ await assert.rejects(move(cmd, await fresh(task.id), 'backlog'), /BACKLOG_ACTIVE_STATE/) // Stage 4 П-22 is checked first for In progress
+ await sql(`UPDATE public."Tasks" SET status='todo' WHERE id=$1`, [task.id])
+ await as(2)
+ await assert.rejects(move(cmd, await fresh(task.id), 'backlog', { confirm: true }), /STATUS_BACKLOG_GENERATED/)
  await sql(`UPDATE public."Tasks" SET status='planned' WHERE id=$1`, [task.id])
  assert.equal((await sql('SELECT status FROM public."Tasks" WHERE id=$1', [task.id]))[0].status, 'todo')
  const codes = (await sql(`SELECT DISTINCT status FROM public."Tasks"`)).map(r => r.status)

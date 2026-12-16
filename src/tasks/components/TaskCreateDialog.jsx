@@ -1,6 +1,8 @@
 import DateTimeInput from "./DateTimeInput";
-import { useRef, useState } from "react";
-import { errorText } from "../client";
+import { useEffect, useRef, useState } from "react";
+import { errorText, read } from "../client";
+import { moveTargets, sprintTitle, quarterLabel } from "../sprints";
+import { parseInput } from "../inputDateTime";
 import TasksDialog from "./ui/TasksDialog";
 // TODO: Disabled — the legacy editor stylesheet (task-editor / editor-actions) broke the dialog header and footer
 // layout; the create dialog is styled by components/task-workspace.css only.
@@ -56,6 +58,8 @@ export default function TaskCreateDialog({
   initialEmployeeId,
   initialParent,
   initialType = "ordinary",
+  // Stage 4 (У-038): the sprint the dialog was opened from («+ Завдання» in a sprint header) or "backlog"
+  initialSprint,
   onRecurringCreated,
   onProcessDraft,
   onTaskCreated,
@@ -72,8 +76,13 @@ export default function TaskCreateDialog({
     ),
     [estimate, setEstimate] = useState("30"),
     [interrupt, setInterrupt] = useState(false),
-    // РБ-026: Backlog tasks may be saved without assignee and deadline.
-    [backlog, setBacklog] = useState(false),
+    // РБ-026: Backlog tasks may be saved without assignee and deadline. Stage 4 (У-039): Backlog = no sprint and no deadline.
+    [backlog, setBacklog] = useState(initialSprint === "backlog"),
+    // Stage 4 «Спринт» field: null = automatic by the server rule (deadline month, past → active, none → the sprint of
+    // the context / parent, else active); a choice of the user overrides it (У-038)
+    [sprints, setSprints] = useState(null),
+    [sprintChoice, setSprintChoice] = useState(initialSprint != null && initialSprint !== "backlog" ? Number(initialSprint) : null),
+    [deadlineDay, setDeadlineDay] = useState(addDays(context.today, 7)),
     [parent, setParent] = useState(initialParent || null),
     [parentPicker, setParentPicker] = useState(false),
     [dirty, setDirty] = useState(false),
@@ -84,6 +93,34 @@ export default function TaskCreateDialog({
     [subtasks, setSubtasks] = useState([]),
     [checklist, setChecklist] = useState([]),
     [dependencies, setDependencies] = useState([]);
+  useEffect(() => {
+    let live = true;
+    read("tasks_sprints")
+      .then((r) => live && setSprints(r))
+      .catch(() => live && setSprints(null)); // an older server without sprints: the field is simply not shown
+    return () => {
+      live = false;
+    };
+  }, []);
+  const sprintToday = sprints?.today || context.today,
+    targets = moveTargets(sprints?.sprints || [], sprintToday),
+    activeSprint = targets.find((s) => s.state === "active") || targets[0],
+    sprintForDay = (day) =>
+      !day || day < (activeSprint?.month_start || "") ? activeSprint?.id : targets.find((s) => day >= s.month_start && day <= s.month_end)?.id ?? "new",
+    autoSprint = backlog
+      ? "backlog"
+      : deadlineDay
+        ? sprintForDay(deadlineDay)
+        : parent
+          ? parent.status === "backlog"
+            ? "backlog"
+            : targets.some((s) => s.id === parent.sprint_id)
+              ? parent.sprint_id
+              : activeSprint?.id
+          : activeSprint?.id,
+    sprintValue = backlog ? "backlog" : sprintChoice ?? autoSprint,
+    chosenSprint = targets.find((s) => s.id === sprintValue),
+    outsideSprint = Boolean(chosenSprint && deadlineDay && deadlineDay >= (activeSprint?.month_start || "") && (deadlineDay < chosenSprint.month_start || deadlineDay > chosenSprint.month_end));
   const canInterrupt = context.capabilities.includes("tasks.interrupt"),
     assignees = people.some((p) => p.id === context.employee_id)
       ? people
@@ -155,12 +192,14 @@ export default function TaskCreateDialog({
             deadline_at: deadline,
             deadline_is_hard: false,
             planned_date: initialPlannedDate || null,
+            // Stage 4: the shown Sprint value (a month beyond the created sprints is created by the server)
+            ...(typeof sprintValue === "number" ? { sprint: sprintValue } : {}),
             ...(f.get("task_department_id") ? { task_department_id: Number(f.get("task_department_id")) } : {}),
             ...(parent ? { parent_task_id: parent.id } : {}),
           };
       if (
         !args.title ||
-        (!backlog && (!args.deadline_at || !args.assigned_to_employee_id)) ||
+        (!backlog && !args.assigned_to_employee_id) ||
         !args.estimated_minutes
       ) {
         setError(tr("Заповніть обов’язкові поля."));
@@ -175,7 +214,8 @@ export default function TaskCreateDialog({
           .map((title) => ({
             action: "create",
             child: true,
-            args: { title: title.trim() },
+            // no deadline: the subtask follows its parent's sprint / Backlog (У-038)
+            args: { title: title.trim(), deadline_at: null },
           })),
         ...checklist
           .filter((x) => x.trim())
@@ -496,6 +536,7 @@ export default function TaskCreateDialog({
                   onChange={(e) => {
                     const next = e.target.value === "backlog";
                     setBacklog(next);
+                    setSprintChoice(null);
                     if (next) setInterrupt(false);
                   }}
                 >
@@ -503,6 +544,37 @@ export default function TaskCreateDialog({
                   <option value="backlog">{statuses.backlog}</option>
                 </select>
               </TasksField>
+              )}
+              {type === "ordinary" && sprints && (
+                <TasksField
+                  label={tr("Спринт")}
+                  hint={outsideSprint ? tr("Дедлайн поза місяцем спринту — завдання лишиться у вибраному спринті.") : undefined}
+                >
+                  <select
+                    name="sprint"
+                    value={String(sprintValue ?? "")}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "backlog") {
+                        setBacklog(true);
+                        setInterrupt(false);
+                        setSprintChoice(null);
+                      } else {
+                        setBacklog(false);
+                        setSprintChoice(v === "new" ? null : Number(v));
+                      }
+                    }}
+                  >
+                    {targets.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {sprintTitle(s)} · {quarterLabel(s)}
+                        {s.state === "active" ? ` · ${tr("Активний")}` : ""}
+                      </option>
+                    ))}
+                    {sprintValue === "new" && <option value="new">{tr("Місяць дедлайну (спринт буде створено)")}</option>}
+                    <option value="backlog">{tr("Беклог")}</option>
+                  </select>
+                </TasksField>
               )}
               <TasksField label={tr("Пріоритет")} required>
                 <select name="priority" required defaultValue="medium">
@@ -540,14 +612,18 @@ export default function TaskCreateDialog({
                 {type === "ordinary" && (
                 <TasksField
                   label={tr("Дедлайн")}
-                  required={!backlog}
-                  hint={`${tr("Часовий пояс")}: ${context.settings.company_timezone}`}
+                  hint={
+                    backlog
+                      ? tr("У беклозі завдання не мають дедлайну (У-039).")
+                      : `${tr("Часовий пояс")}: ${context.settings.company_timezone}`
+                  }
                 >
                   <DateTimeInput
                     name="deadline"
                     type="datetime-local"
-                    required={!backlog}
+                    disabled={backlog}
                     defaultValue={`${addDays(context.today, 7)}T17:00`}
+                    onChange={(e) => setDeadlineDay(parseInput(e.target.value, "datetime-local")?.slice(0, 10) || null)}
                   />
                 </TasksField>
                 )}

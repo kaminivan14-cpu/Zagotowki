@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test'
+import { isStage4, stage4Data } from './stage4-mock.js'
 // TODO: import {mkdir} from 'node:fs/promises' (screenshots disabled)
 // Work module update: compact header + sidebar (РБ-001..003), hierarchical list (РБ-007/009/010/011),
 // workspace with subtasks, attachments, activity (РБ-012/014) and the notification centre (РБ-013).
@@ -59,7 +60,8 @@ async function setup(page,{width=1440,extraCaps=[],deniedTask=null,path='/'}={})
    else if(a==='create'){const t={...rows[0],id:rows.length+1,title:p.title,parent_task_id:p.parent_task_id||null,tree_parent_id:p.parent_task_id||null,depth:p.parent_task_id?1:0,progress:null,version:1};rows=[...rows,t];data=t}
    else if(a==='delete'){rows=rows.filter(t=>t.id!==p.task_id);data={...p,deleted_at:new Date().toISOString()}}
    else data={...rows.find(t=>t.id===p.task_id),version:2,...p}
-  }else throw Error('Unexpected request '+name)
+  }else if(isStage4(name))data=stage4Data(name,args,{items:rows})
+  else throw Error('Unexpected request '+name)
   await r.fulfill({contentType:'application/json',body:JSON.stringify(data)})
  });await page.goto(path);if(!extraCaps.length)await expect(page.getByRole('navigation',{name:'Розділи роботи'})).toBeVisible();return calls
 }
@@ -67,7 +69,8 @@ async function setup(page,{width=1440,extraCaps=[],deniedTask=null,path='/'}={})
 async function shot(_page, _name) {}
 for(const width of [375,768,1440])test(`compact header, sidebar and hidden sections ${width}`,async({page})=>{
  await setup(page,{width});const nav=page.getByRole('navigation',{name:'Розділи роботи'})
- await expect(nav.getByRole('button')).toHaveText(['Завдання','Періодичні завдання','Процеси']);await expect(page.locator('.work-sidebar').getByRole('button',{name:'Кошик',exact:true})).toHaveCount(0)
+ // Stage 4 РБ-048 / У-042: new order; «Кошик» stays in the account menu (owner 2026-12-16)
+ await expect(nav.getByRole('button')).toHaveText(['Активний спринт','Планування завдань','Періодичні завдання','Процеси']);await expect(page.locator('.work-sidebar').getByRole('button',{name:'Кошик',exact:true})).toHaveCount(0)
  await expect(page.getByRole('button',{name:'Звіти',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Графік',exact:true})).toHaveCount(0)
  await expect(page.getByRole('banner').getByLabel('Мова',{exact:true})).toBeVisible();await expect(page.locator('select[aria-label="Мова"]:visible')).toHaveCount(1)
  await expect(page.getByRole('banner').locator('.work-header-actions > .tk-btn',{hasText:'Адмін панель'})).toHaveCount(0);await expect(page.getByRole('banner').getByRole('button',{name:'Налаштування',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Сповіщення: 1 непрочитаних',exact:true})).toBeVisible()
@@ -75,11 +78,11 @@ for(const width of [375,768,1440])test(`compact header, sidebar and hidden secti
  await expect(page.getByRole('banner').getByRole('button',{name:'Модулі',exact:true})).toBeVisible()
  await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await expect(page.getByRole('button',{name:'Вийти',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Налаштування',exact:true})).toBeVisible();await expect(page.locator('.work-account-panel').getByRole('button',{name:'Адмін панель',exact:true})).toHaveCount(1);await expect(page.getByRole('button',{name:'Модулі',exact:true})).toHaveCount(1);await page.keyboard.press('Escape')
  await shot(page,`shell-${width}`);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
- await nav.getByRole('button',{name:'Завдання',exact:true}).click();await expect(nav.getByRole('button',{name:'Завдання',exact:true})).toHaveAttribute('aria-pressed','true');await expect(page.getByRole('heading',{name:'Мої завдання'})).toBeVisible()
- await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await expect(page.getByRole('navigation',{name:'Адміністрування'})).toBeVisible();await expect(nav.getByRole('button',{name:'Завдання',exact:true})).toHaveAttribute('aria-pressed','false')
+ await nav.getByRole('button',{name:'Планування завдань',exact:true}).click();await expect(nav.getByRole('button',{name:'Планування завдань',exact:true})).toHaveAttribute('aria-pressed','true');await expect(page.getByRole('heading',{name:'Мої завдання'})).toBeVisible()
+ await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await expect(page.getByRole('navigation',{name:'Адміністрування'})).toBeVisible();await expect(nav.getByRole('button',{name:'Планування завдань',exact:true})).toHaveAttribute('aria-pressed','false')
 })
 test('hierarchical list: collapsed by default, expand/collapse all, context chain, quick create and safe delete',async({page})=>{
- const calls=await setup(page);await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click()
+ const calls=await setup(page);await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click()
  const rowsOf=()=>page.locator('.task-tree tbody tr.task-tree-row')
  await expect(rowsOf()).toHaveCount(3);await expect(page.getByText('1/3')).toBeVisible();await expect(page.locator('.task-tree-row').filter({hasText:'Навчання нового кухаря'}).locator('.tk-progress-none')).toHaveText('—')
  await page.getByRole('button',{name:'Вид',exact:true}).click();await page.getByRole('button',{name:'Розгорнути всі підзавдання',exact:true}).click();await expect(rowsOf()).toHaveCount(6);await expect(page.locator('.task-tree-row.depth-2')).toHaveCount(1)
@@ -92,15 +95,15 @@ test('hierarchical list: collapsed by default, expand/collapse all, context chai
  await page.getByLabel('Вибрати сторінку').check();await expect(page.getByText('Вибрано: 1',{exact:true})).toBeVisible()
  await page.getByRole('button',{name:'Зняти вибір',exact:true}).click()
  await page.getByPlaceholder('Пошук завдань...').fill('');await expect(page.locator('.task-tree-row.is-context')).toHaveCount(0)
- await page.getByRole('button',{name:'Режим перегляду',exact:true}).click();await page.getByRole('option',{name:/Завдання команди/}).click();await expect(page.getByRole('heading',{name:'Завдання команди'})).toBeVisible();expect(calls.filter(c=>c.name==='tasks_list').at(-1).args.p_query.view).toBe('team')
+ await page.getByRole('button',{name:'Режим перегляду',exact:true}).click();await page.getByRole('option',{name:/Завдання команди/}).click();await expect(page.getByRole('heading',{name:'Завдання команди'})).toBeVisible();expect(calls.some(c=>c.name==='tasks_list')).toBe(false) // Stage 4: the view filters the sprint rows in the browser
  await page.getByRole('button',{name:'Режим перегляду',exact:true}).click();await page.getByRole('option',{name:/Мої завдання/}).click()
  await page.getByLabel('Дії: Навчання нового кухаря',{exact:true}).click();await page.getByRole('menuitem',{name:'Додати підзавдання'}).click();await page.getByLabel('Назва підзавдання',{exact:true}).fill('Скласти план');await page.getByRole('button',{name:'Додати',exact:true}).click()
- await expect.poll(()=>calls.find(c=>c.args.p_action==='create')?.args.p_args).toEqual({title:'Скласти план',parent_task_id:6})
+ await expect.poll(()=>calls.find(c=>c.args.p_action==='create')?.args.p_args).toEqual({title:'Скласти план',parent_task_id:6,deadline_at:null}) // Stage 4 У-038
  await page.getByLabel('Дії: Провести інвентаризацію',{exact:true}).click();await page.getByRole('menuitem',{name:'Видалити завдання'}).click();const confirm=page.getByRole('dialog');await expect(confirm.getByRole('heading',{name:'Видалити завдання?'})).toBeVisible();await expect(confirm).toContainText('Провести інвентаризацію');await confirm.getByRole('button',{name:'Скасувати',exact:true}).click();expect(calls.some(c=>c.args.p_action==='delete')).toBe(false)
  await page.getByLabel('Дії: Провести інвентаризацію',{exact:true}).click();await page.getByRole('menuitem',{name:'Видалити завдання'}).click();await page.getByRole('dialog').getByRole('button',{name:'Видалити',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='delete')?.args.p_args.task_id).toBe(5);await expect(page.getByText('Провести інвентаризацію')).toHaveCount(0)
 })
 for(const width of [375,1440])test(`task workspace: breadcrumb, description, subtasks, attachments, activity, parent field ${width}`,async({page})=>{
- const calls=await setup(page,{width});await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click()
+ const calls=await setup(page,{width});await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click()
  await page.getByRole('button',{name:'#1 Запуск нової позиції в меню',exact:true}).click();const d=page.getByRole('dialog')
  await expect(d.getByRole('heading',{name:'Запуск нової позиції в меню'})).toBeVisible();await expect(d.getByText('Незавершених підзавдань: 2')).toBeVisible();await expect(d.getByRole('heading',{name:/Підзавдання/})).toContainText('1/3')
  await expect(d.locator('.task-subtask')).toHaveCount(2);await expect(d.locator('.task-attachment-name',{hasText:'menu-draft.pdf'})).toBeVisible();await expect(d.getByText('Іван',{exact:true}).first()).toBeVisible()
@@ -112,7 +115,7 @@ for(const width of [375,1440])test(`task workspace: breadcrumb, description, sub
  await activity.click();await expect(activity).toHaveAttribute('aria-expanded','false')
  await shot(page,`workspace-${width}`)
  await d.getByRole('button',{name:'Додати опис',exact:true}).click();await d.getByRole('textbox',{name:'Опис',exact:true}).fill('Новий опис завдання');await d.getByRole('button',{name:'Зберегти опис',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='update')?.args.p_args).toEqual({task_id:1,version:1,description:'Новий опис завдання'})
- await d.getByRole('button',{name:'Додати підзавдання',exact:true}).click();await d.getByLabel('Назва підзавдання',{exact:true}).fill('Нове підзавдання');await d.getByRole('button',{name:'Додати',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='create')?.args.p_args).toEqual({title:'Нове підзавдання',parent_task_id:1})
+ await d.getByRole('button',{name:'Додати підзавдання',exact:true}).click();await d.getByLabel('Назва підзавдання',{exact:true}).fill('Нове підзавдання');await d.getByRole('button',{name:'Додати',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='create')?.args.p_args).toEqual({title:'Нове підзавдання',parent_task_id:1,deadline_at:null}) // Stage 4 У-038: the parent's sprint
  await d.getByRole('button',{name:'Обрати батьківське завдання',exact:true}).click();await d.getByRole('searchbox',{name:'Пошук завдань',exact:true}).fill('кухаря');await d.getByRole('option',{name:/Навчання нового кухаря/}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='set_parent')?.args.p_args).toEqual({task_id:1,version:1,parent_task_id:6})
  await d.getByRole('button',{name:'Видалити menu-draft.pdf',exact:true}).click();await page.getByRole('dialog').filter({hasText:'Видалити вкладення?'}).getByRole('button',{name:'Видалити',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='attachment_remove')?.args.p_args.file_id).toBe('a1a1a1a1-0000-4000-8000-000000000001')
  await d.getByRole('button',{name:'Розробка концепції',exact:false}).first().click();await expect(page.getByRole('dialog').getByRole('heading',{name:'Розробка концепції'})).toBeVisible();await expect(page.getByRole('dialog').getByRole('button',{name:'Запуск нової позиції в меню',exact:true})).toBeVisible()
@@ -165,7 +168,7 @@ test('task deep link opens the workspace, stays in sync and Back to modules leav
  await setup(page);await page.goto('/?task=1');const d=page.getByRole('dialog')
  await expect(d.getByRole('heading',{name:'Запуск нової позиції в меню'})).toBeVisible();await expect(d.getByLabel('Мова',{exact:true})).toHaveCount(0)
  await d.locator('.tk-modal-close').click();await expect(d).toHaveCount(0);await expect.poll(()=>new URL(page.url()).searchParams.get('task')).toBeNull()
- await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click()
+ await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click()
  await page.getByRole('button',{name:/Провести інвентаризацію/}).first().click();await expect(d).toHaveCount(1);await expect.poll(()=>new URL(page.url()).searchParams.get('task')).toBe('5')
  await d.locator('.tk-modal-close').click();await page.getByRole('banner').getByRole('button',{name:'Модулі',exact:true}).click()
  await expect(page.getByRole('navigation',{name:'Розділи роботи'})).toHaveCount(0);expect(new URL(page.url()).searchParams.get('task')).toBeNull()
@@ -179,7 +182,7 @@ test('deep links: invalid ids are ignored, denied tasks show an error, switching
  await d.locator('.tk-modal-close').click();await expect.poll(()=>new URL(page.url()).searchParams.get('task')).toBeNull()
  await page.goto('/?task=1&lang=x');await expect(d.getByRole('heading',{name:'Запуск нової позиції в меню'})).toBeVisible();expect(new URL(page.url()).searchParams.get('lang')).toBe('x')
  await d.locator('.tk-modal-close').click();await expect.poll(()=>page.url()).toContain('lang=x');expect(new URL(page.url()).searchParams.get('task')).toBeNull()
- await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click()
+ await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click()
  await page.getByRole('button',{name:/Провести інвентаризацію/}).first().click();await expect.poll(()=>new URL(page.url()).searchParams.get('task')).toBe('5')
  await d.locator('.tk-modal-close').click();await page.getByRole('button',{name:/Навчання нового кухаря/}).first().click();await expect.poll(()=>new URL(page.url()).searchParams.get('task')).toBe('6')
  await expect(d.getByRole('heading',{name:'Навчання нового кухаря'})).toBeVisible()
@@ -197,7 +200,7 @@ test('module navigation: without a task link the module selector stays first; a 
 test('Reports and Schedule are disabled: no navigation entry, no screen, even with reporting capabilities',async({page})=>{
  const calls=await setup(page,{extraCaps:['tasks.report.scope','tasks.schedule.manage']});await expect(page.getByRole('navigation',{name:'Розділи роботи'})).toBeVisible()
  const nav=page.getByRole('navigation',{name:'Розділи роботи'})
- await expect(nav.getByRole('button')).toHaveText(['Завдання','Періодичні завдання','Процеси']);await expect(page.locator('.work-sidebar').getByRole('button',{name:'Кошик',exact:true})).toHaveCount(0)
+ await expect(nav.getByRole('button')).toHaveText(['Активний спринт','Планування завдань','Періодичні завдання','Процеси']);await expect(page.locator('.work-sidebar').getByRole('button',{name:'Кошик',exact:true})).toHaveCount(0)
  for(const name of ['Звіти','Графік'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0)
  await expect(page.getByRole('heading',{name:/Звіти|Графік/})).toHaveCount(0)
  expect(calls.some(c=>/report|schedule_events|tasks_schedule/.test(c.name))).toBe(false)
@@ -240,7 +243,7 @@ for(const width of [375,768,1440])test(`visual audit: Tasks screens use one cont
   expect(a.fieldMin,label+': form controls at least 32px').toBeGreaterThanOrEqual(32)
   return a}
  await check('work')
- await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click();await expect(page.locator('.task-tree')).toBeVisible()
+ await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click();await expect(page.locator('.task-tree')).toBeVisible()
  await check('task list')
  await page.getByRole('button',{name:'Створити завдання',exact:true}).first().click();await expect(page.getByRole('dialog')).toBeVisible()
  await check('create dialog','dialog[open]');await page.getByRole('dialog').locator('.tk-modal-close').click()
@@ -252,7 +255,7 @@ for(const width of [375,768,1440])test(`visual audit: Tasks screens use one cont
 test('bulk delete: parents cascade, one request per selected root, partial failure and missing rights are reported',async({page})=>{
  const calls=await setup(page)
  await page.route(/rpc\/tasks_command$/,async r=>{const a=r.request().postDataJSON();if(a.p_action==='delete'&&a.p_args.task_id===5)return r.fulfill({status:400,contentType:'application/json',body:JSON.stringify({code:'P0001',message:'TASKS_DENIED'})});return r.fallback()})
- await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click();await expect(page.locator('.task-tree')).toBeVisible()
+ await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click();await expect(page.locator('.task-tree')).toBeVisible()
  await page.getByRole('button',{name:'Розгорнути: Запуск нової позиції в меню',exact:true}).click()
  for(const name of ['Запуск нової позиції в меню','Розробка концепції','Провести інвентаризацію','Навчання нового кухаря'])await page.getByLabel(`Вибрати: ${name}`,{exact:true}).check()
  await expect(page.getByRole('region',{name:'Дії з вибраними завданнями'})).toContainText('Вибрано: 4')
@@ -264,7 +267,9 @@ test('bulk delete: parents cascade, one request per selected root, partial failu
  const deletes=calls.filter(c=>c.name==='tasks_command'&&c.args.p_action==='delete').map(c=>c.args.p_args.task_id)
  expect(deletes.filter(id=>id===6)).toHaveLength(1);expect(deletes.filter(id=>id===1)).toHaveLength(1);expect(deletes).not.toContain(2)
 })
-test('legacy backend: missing Work-module functions show a notice and subtasks still nest under their parent',async({page})=>{
+// Stage 4 (РБ-043 / РБ-048): «Планування завдань» needs the Stage 4 server (tasks_sprint_data); the former list's fallback to
+// the pre-202611110001 tasks_list is not part of it. Kept for the unrouted TaskListScreen, skipped.
+test.skip('legacy backend: missing Work-module functions show a notice and subtasks still nest under their parent',async({page})=>{
  await setup(page)
  await page.route(/rpc\/tasks_notifications_unread$/,r=>r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({code:'PGRST202',message:'Could not find the function public.tasks_notifications_unread',details:null,hint:null})}))
  // Like the 2026-10-26 tasks_list: any of view / page_size / dir is rejected; responses are flat and have no `views`.
@@ -277,7 +282,7 @@ test('legacy backend: missing Work-module functions show a notice and subtasks s
   {id:3,title:'Legacy root',status:'planned',priority:'low',parent_task_id:null,deadline_at:null}]})})})
  await page.reload()
  await expect(page.getByRole('alert').filter({hasText:'Сервер ще не оновлено'})).toBeVisible()
- await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click()
+ await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click()
  const rows=page.locator('.task-tree tbody tr.task-tree-row');await expect(rows).toHaveCount(2)
  await page.getByRole('button',{name:'Розгорнути: Legacy parent',exact:true}).click()
  await expect(rows).toHaveCount(3);await expect(rows.nth(1)).toHaveClass(/depth-1/);await expect(rows.nth(1)).toContainText('Legacy child')
@@ -301,25 +306,25 @@ test('create dialog: the parent picker links the new task to the chosen parent',
  await d.getByRole('button',{name:'Створити',exact:true}).click();await expect(d).toHaveCount(0)
  expect(calls.find(c=>c.args.p_action==='create').args.p_args).toMatchObject({title:'Дочірнє з форми',parent_task_id:6})
 })
-test('view selector changes the server scope and, with tab, sort and density, survives a page reload',async({page})=>{
- const calls=await setup(page);const listCalls=()=>calls.filter(c=>c.name==='tasks_list').map(c=>c.args.p_query)
- // Default view «Мої завдання» with an explicit page size (D-46: working-tree change of 2026-11-14, supersedes D-33)
- await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click();await expect(page.getByRole('heading',{name:'Мої завдання'})).toBeVisible()
- await expect.poll(()=>listCalls().at(-1)).toMatchObject({view:'my',page_size:10,dir:''})
+test('view selector, tab, sort, Show closed and density survive a page reload (Stage 4: the planning page filters its sprint rows in the browser)',async({page})=>{
+ const calls=await setup(page)
+ // Default view «Мої завдання» (D-46); Stage 4 reads tasks_sprint_data instead of paged tasks_list queries
+ await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click();await expect(page.getByRole('heading',{name:/Мої завдання/})).toBeVisible()
+ expect(calls.some(c=>c.name==='tasks_sprint_data')).toBe(true);expect(calls.some(c=>c.name==='tasks_list')).toBe(false)
  await page.getByRole('button',{name:'Режим перегляду',exact:true}).click();await page.getByRole('option',{name:/Всі завдання/}).click()
- await expect(page.getByRole('heading',{name:'Всі завдання'})).toBeVisible();await expect.poll(()=>listCalls().at(-1).view).toBe('all')
- // РБ-017 / П-1: no separate «Завершені» view; «Показати закриті» is off by default and sent with every request
- await expect(page.getByRole('button',{name:/^Завершені/})).toHaveCount(0);expect(listCalls().at(-1).show_closed).toBe(false)
- await page.getByLabel('Показати закриті').check();await expect.poll(()=>listCalls().at(-1).show_closed).toBe(true)
- await page.getByRole('button',{name:/^Прострочені/}).click();await expect.poll(()=>listCalls().at(-1).tab).toBe('overdue')
+ await expect(page.getByRole('heading',{name:/Всі завдання/})).toBeVisible()
+ // РБ-017 / П-1: no separate «Завершені» view; «Показати закриті» is off by default
+ await expect(page.getByRole('button',{name:'Завершені',exact:true})).toHaveCount(0);await expect(page.getByLabel('Показати закриті')).not.toBeChecked()
+ await page.getByLabel('Показати закриті').check()
+ await page.getByRole('button',{name:/^Прострочені/}).click();await expect(page.getByRole('button',{name:/^Прострочені/})).toHaveAttribute('aria-pressed','true')
  await page.getByRole('button',{name:/^Активні/}).click()
- await page.getByLabel('Сортування',{exact:true}).selectOption('priority');await expect.poll(()=>listCalls().at(-1)).toMatchObject({sort:'priority',dir:''})
- await page.getByRole('button',{name:'Напрямок сортування',exact:true}).click();await expect.poll(()=>listCalls().at(-1).dir).toBe('asc')
+ await page.getByLabel('Сортування',{exact:true}).selectOption('priority');await expect(page.getByRole('button',{name:'Напрямок сортування',exact:true})).toHaveAttribute('title','За спаданням')
+ await page.getByRole('button',{name:'Напрямок сортування',exact:true}).click();await expect(page.getByRole('button',{name:'Напрямок сортування',exact:true})).toHaveAttribute('title','За зростанням')
  const row=page.locator('.task-tree tbody tr.task-tree-row').first();const tall=await row.evaluate(e=>e.getBoundingClientRect().height)
  await page.getByRole('button',{name:'Вид',exact:true}).click();await page.getByLabel('Компактні рядки').check();await page.keyboard.press('Escape')
  await expect.poll(()=>row.evaluate(e=>e.getBoundingClientRect().height)).toBeLessThan(tall)
- await page.reload();await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true}).click()
- await expect(page.getByRole('heading',{name:'Всі завдання'})).toBeVisible();await expect.poll(()=>listCalls().at(-1)).toMatchObject({view:'all',tab:'active',sort:'priority',dir:'asc',show_closed:true})
- await expect(page.getByLabel('Показати закриті')).toBeChecked()
- await expect.poll(()=>page.locator('.task-tree tbody tr.task-tree-row').first().evaluate(e=>e.getBoundingClientRect().height)).toBeLessThan(tall)
+ await page.reload();await page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true}).click()
+ await expect(page.getByRole('heading',{name:/Всі завдання/})).toBeVisible();await expect(page.getByLabel('Показати закриті')).toBeChecked()
+ await expect(page.getByRole('button',{name:/^Активні/})).toHaveAttribute('aria-pressed','true');await expect(page.getByLabel('Сортування',{exact:true})).toHaveValue('priority')
+ await expect(page.getByRole('button',{name:'Напрямок сортування',exact:true})).toHaveAttribute('title','За зростанням');await expect(page.locator('.task-list-screen.compact')).toHaveCount(1)
 })

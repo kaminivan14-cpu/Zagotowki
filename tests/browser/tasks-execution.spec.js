@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {mkdir} from 'node:fs/promises'
+import { isStage4, stage4Data } from './stage4-mock.js'
 // Stage 3 (РБ-041): the «Робота» and «Планування» pages are retired — their routes resolve to «Завдання», so these
 // page-level scenarios cannot be reached from the UI any more. The components, RPCs and data are kept (dependency
 // report: docs/implementation/stage3-audit.md §4); re-enable this file if the pages come back.
@@ -33,6 +34,7 @@ async function setup(page,{active=false,empty=false,critical=false}={}){
   }
   else if(name==='tasks_notifications_unread')data=0
   // Stage 3 (РБ-041): «Завдання» is the landing section, so the list loads first
+  else if(isStage4(name))data=stage4Data(name,args,{today:'2026-10-04'})
   else if(name==='tasks_list')data={items:[],total:0,matching:0,page:1,page_size:10,counts:{all:0,active:0,completed:0,overdue:0},views:{my:0,team:0,relevant:0,all:0},show_closed:false,team_available:false,assignees:[],departments:[]}
   else if(name==='tasks_notifications')data={items:[],unread:0,latest_id:null}
   else if(name==='tasks_parent_candidates')data=[]

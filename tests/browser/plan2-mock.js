@@ -1,3 +1,4 @@
+import { isStage4, stage4Data } from './stage4-mock.js'
 // Shared mocked backend for the Plan 2 browser specs (no network, no screenshots).
 // `overrides[name](args)` replaces the response of one RPC; every request is recorded in `calls`.
 const user = { id: '20000000-0000-4000-8000-000000000006', email: 'stage1@example.invalid', aud: 'authenticated', role: 'authenticated' }
@@ -26,6 +27,11 @@ export async function setup(page, { width = 1440, views = { my: 7, team: 0, rele
   else if (name === 'tasks_execution_state') data = { current: null, next: null, critical: [], locations: [], task_count: 0, planned_minutes: 0, capacity_minutes: 360 }
   else if (name === 'tasks_result_inbox') data = []
   else if (name === 'tasks_notifications_unread') data = 0
+  else if (isStage4(name)) {
+   // Stage 4: the planning / active sprint pages read the same rows as the former list (its override, if any)
+   const list = overrides.tasks_list ? await overrides.tasks_list({ p_query: { show_closed: true, page_size: 50 } }) : null
+   data = stage4Data(name, args, { items: list ? list.items || [] : rows, assignees: list?.assignees, departments: list?.departments, today: '2030-10-02' })
+  }
   else if (name === 'tasks_list') {
    const q = args.p_query, items = rows.filter(t => q.show_closed || !['completed', 'cancelled'].includes(t.status))
    data = { items, total: items.filter(t => !t.tree_parent_id).length, matching: items.length, page: 1, page_size: 10, counts: { all: 3, active: 2, completed: 1, overdue: 0 }, views, show_closed: q.show_closed, team_available: false, assignees: [] }
@@ -35,7 +41,7 @@ export async function setup(page, { width = 1440, views = { my: 7, team: 0, rele
   return r.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
  })
  await page.goto(path)
- if (path === '/') await page.getByRole('navigation', { name: 'Розділи роботи' }).getByRole('button', { name: 'Завдання', exact: true }).click()
+ if (path === '/') await page.getByRole('navigation', { name: 'Розділи роботи' }).getByRole('button', { name: 'Планування завдань', exact: true }).click()
  return { calls, commands: () => calls.filter(c => c.name === 'tasks_command').map(c => c.args) }
 }
 export const detailsWith = extra => id => ({

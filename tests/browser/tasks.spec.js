@@ -1,4 +1,5 @@
 import { test,expect } from '@playwright/test'
+import { isStage4, stage4Data } from './stage4-mock.js'
 const user={id:'20000000-0000-4000-8000-000000000006',email:'tasks@example.test',aud:'authenticated',role:'authenticated'}
 function session(){const exp=Math.floor(Date.now()/1000)+3600,b64=v=>Buffer.from(JSON.stringify(v)).toString('base64url');return {access_token:`${b64({alg:'HS256'})}.${b64({sub:user.id,exp,role:'authenticated'})}.test`,refresh_token:'test-refresh',expires_at:exp,expires_in:3600,token_type:'bearer',user}}
 async function setup(page,{role='specialist',critical=false,denied=false}={}){
@@ -20,6 +21,7 @@ async function setup(page,{role='specialist',critical=false,denied=false}={}){
   }else if(name==='worktime_current')body=shift
   else if(name==='worktime_command'){shift=args.p_action==='start'?{id:1,started_at:new Date().toISOString()}:null;body=shift||{}}
   else if(name==='tasks_list')body=tasks
+  else if(isStage4(name))body=stage4Data(name,args,{items:tasks,today})
   else if(name==='tasks_result_inbox')body=[]
   else if(name==='tasks_assignable_people')body=[{id:6,name:'Олена'}]
   else if(name==='tasks_execution_state')body={locations:[{id:1,name:'UAT'}],next:tasks.find(t=>t.status==='planned'),current:tasks.find(t=>t.id===current)||null,started,critical:tasks.filter(t=>t.urgency==='critical_now' && t.status!=='completed' && t.status!=='in_progress'),task_count:tasks.length,planned_minutes:20,capacity_minutes:360}
@@ -49,9 +51,11 @@ async function setup(page,{role='specialist',critical=false,denied=false}={}){
  });return {calls,tasks}
 }
 // Stage 3 (РБ-041): the Work module lands on «Завдання»; the former «Робота» / «Планування» pages are retired.
-const tasksSection=page=>page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Завдання',exact:true})
+// Stage 4 (РБ-048 / У-053): the module opens on «Активний спринт»; «Планування завдань» is the former «Завдання»
+const startSection=page=>page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Активний спринт',exact:true})
+const tasksSection=page=>page.getByRole('navigation',{name:'Розділи роботи'}).getByRole('button',{name:'Планування завдань',exact:true})
 test('specialist and director enter only the task module and restore session on reload',async({page})=>{
- const {calls}=await setup(page,{role:'director'});await page.goto('/');await expect(tasksSection(page)).toHaveAttribute('aria-pressed','true');await page.reload();await expect(tasksSection(page)).toHaveAttribute('aria-pressed','true');expect(calls.some(c=>c.name==='Products'||c.name==='orders_board')).toBe(false)
+ const {calls}=await setup(page,{role:'director'});await page.goto('/');await expect(startSection(page)).toHaveAttribute('aria-pressed','true');await page.reload();await expect(startSection(page)).toHaveAttribute('aria-pressed','true');expect(calls.some(c=>c.name==='Products'||c.name==='orders_board')).toBe(false)
 })
 test('create uses Ukrainian screens; the retired Робота / Планування pages are not reachable',async({page})=>{
  const {calls}=await setup(page);await page.goto('/');await page.getByRole('button',{name:'Створити завдання'}).first().click();await page.getByLabel('Назва',{exact:true}).fill('Закрити місяць');await page.getByLabel('Орієнтовний час, хв').fill('30');await page.getByRole('button',{name:'Створити',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0)
