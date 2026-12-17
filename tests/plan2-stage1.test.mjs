@@ -128,7 +128,9 @@ test('РБ-026 Backlog: optional assignee/deadline, never overdue, blocks the pa
  const parent = await cmd('create', { title: 'Parent of backlog', assigned_to_employee_id: 2 })
  const idea = await cmd('create', { title: 'Idea', status: 'backlog' })
  assert.equal(idea.status, 'backlog'); assert.equal(idea.assigned_to_employee_id, null); assert.equal(idea.deadline_at, null)
- const child = await cmd('create', { title: 'Backlog child', status: 'backlog', parent_task_id: parent.id, deadline_at: '2000-01-01T10:00:00Z' })
+ // Stage 4 У-039: a Backlog task has no deadline (and no sprint)
+ await assert.rejects(cmd('create', { title: 'Backlog child', status: 'backlog', parent_task_id: parent.id, deadline_at: '2000-01-01T10:00:00Z' }), /BACKLOG_DEADLINE/)
+ const child = await cmd('create', { title: 'Backlog child', status: 'backlog', parent_task_id: parent.id })
  await assert.rejects(cmd('create', { title: 'Planned backlog', status: 'backlog', planned_date: '2030-01-01' }), /BACKLOG_NOT_PLANNABLE/)
  await assert.rejects(cmd('create', { title: 'Repeating backlog', status: 'backlog', recurrence: { frequency: 'daily', interval: 1, end_type: 'never' } }), /BACKLOG_RECURRENCE|RECURRENCE_MOVED/)
  await assert.rejects(cmd('create', { title: 'Bad status', status: 'completed' }), /INVALID_ARGUMENTS/)
@@ -143,15 +145,16 @@ test('РБ-026 Backlog: optional assignee/deadline, never overdue, blocks the pa
  // work actions are refused while in Backlog
  await assert.rejects(cmd('plan', { task_id: idea.id, version: idea.version, planned_date: '2030-01-01', reason: 'x' }), /BACKLOG_STATE/)
  await assert.rejects(completeTask(cmd, idea.id, idea.version), /STATUS_SKIP/) // Stage 3: Backlog → Done skips steps
- // leaving Backlog needs an assignee and a deadline
+ // leaving Backlog needs an assignee; since Stage 4 (У-039) no deadline: the task goes to the active sprint without one
  await assert.rejects(cmd('set_backlog', { task_id: idea.id, version: idea.version, backlog: false }), /BACKLOG_ASSIGNEE_REQUIRED/)
- await assert.rejects(cmd('set_backlog', { task_id: idea.id, version: idea.version, backlog: false, assigned_to_employee_id: 5 }), /BACKLOG_DEADLINE_REQUIRED/)
  await assert.rejects(cmd('set_backlog', { task_id: idea.id, version: idea.version, backlog: false, assigned_to_employee_id: 1, deadline_at: '2030-01-01T10:00:00Z' }), /TASKS_DENIED/) // 1 is outside 2's assign scope
  const assigned = await cmd('assign', { task_id: idea.id, version: idea.version, assigned_to_employee_id: 5 })
  assert.equal(assigned.status, 'backlog'); assert.equal(assigned.assigned_to_employee_id, 5)
  const moved = await cmd('set_backlog', { task_id: idea.id, version: assigned.version, backlog: false, deadline_at: '2030-01-01T10:00:00Z' })
  assert.equal(moved.status, 'todo'); assert.equal(moved.estimated_minutes, 30)
- const back = await cmd('set_backlog', { task_id: idea.id, version: moved.version, backlog: true })
+ await assert.rejects(cmd('set_backlog', { task_id: idea.id, version: moved.version, backlog: true }), /BACKLOG_DEADLINE_CONFIRM/) // Stage 4: the deadline is cleared only after confirmation
+ const back = await cmd('set_backlog', { task_id: idea.id, version: moved.version, backlog: true, confirm: true })
+ assert.equal(back.deadline_at, null)
  assert.equal(back.status, 'backlog')
  assert.ok((await details(idea.id)).events.some(e => e.event_type === 'TASK_UPDATED' && e.metadata.before.status === 'backlog' && e.metadata.after.status === 'todo'))
  // an unassigned Backlog task is visible to someone with read scope over its author, invisible to others

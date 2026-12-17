@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {readFile,mkdir} from 'node:fs/promises'
+import { isStage4, stage4Data } from './stage4-mock.js'
 const sample=JSON.parse(await readFile('tests/fixtures/new-menu-process.json','utf8'))
 async function setup(page,{admin=true,accessError=false}={}){
  let invited=false;let orgVersions=[],orgAssignments=[{employee_id:6,department_id:1,manager_employee_id:1},{employee_id:8,department_id:1,manager_employee_id:6},{employee_id:9,department_id:1,manager_employee_id:8}],orgDirectors=[]
@@ -55,6 +56,7 @@ async function setup(page,{admin=true,accessError=false}={}){
   else if(name==='tasks_list')data={items:[],total:0,matching:0,page:1,page_size:10,counts:{all:0,active:0,completed:0,overdue:0},views:{my:0,team:0,relevant:0,all:0},show_closed:false,team_available:false,assignees:[],departments:[]}
   else if(name==='tasks_notifications')data={items:[],unread:0,latest_id:null}
   else if(name==='tasks_parent_candidates')data=[]
+  else if(isStage4(name))data=stage4Data(name,args,{today:'2026-10-04',employeeId:1})
   else throw Error('Unexpected request '+name)
   await r.fulfill({contentType:'application/json',body:JSON.stringify(data)})
  });await page.goto('/');return calls

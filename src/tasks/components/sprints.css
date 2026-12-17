@@ -1,0 +1,531 @@
+/* Stage 4 — monthly sprints (РБ-043 / РБ-044 / РБ-051 … РБ-054), laid out after sprints-examples.pdf: no card around
+   the page content — a one-row toolbar on the page, then the sprint blocks, each on its own faint tone with a coloured
+   stripe and the table flush inside. Tones are deliberately faint: text, status chips and rows keep the contrast of
+   the plain list. Overdue dates use #b91c1c (≥ 6:1 on every tone, РБ-050) plus a clock.
+   Every control here is a <button>; the legacy `.tasks-app button` (46 px, border, white) and
+   `.tasks-app button[aria-pressed="true"]` (dark fill) rules are stronger than a bare class, so the controls below are
+   scoped `.work-shell .sprint-page … button.x` and restate their pressed / hover states. */
+.work-shell {
+  --sprint-tone-1: #f5f8ff;
+  --sprint-stripe-1: #3b82f6;
+  --sprint-tone-2: #f3faf5;
+  --sprint-stripe-2: #22a35a;
+  --sprint-tone-3: #f8f5fd;
+  --sprint-stripe-3: #8b5cf6;
+  --sprint-tone-4: #fdf8f0;
+  --sprint-stripe-4: #e0921f;
+  --sprint-backlog: #f7f8fa;
+  --sprint-backlog-stripe: #94a3b8;
+  --sprint-column: #eef1f6;
+  --sprint-overdue: #b91c1c;
+}
+.work-shell :is(.sprint-section, .sprint-bar, .sprint-lane).tone-1 { --sprint-bg: var(--sprint-tone-1); --sprint-stripe: var(--sprint-stripe-1); }
+.work-shell :is(.sprint-section, .sprint-bar, .sprint-lane).tone-2 { --sprint-bg: var(--sprint-tone-2); --sprint-stripe: var(--sprint-stripe-2); }
+.work-shell :is(.sprint-section, .sprint-bar, .sprint-lane).tone-3 { --sprint-bg: var(--sprint-tone-3); --sprint-stripe: var(--sprint-stripe-3); }
+.work-shell :is(.sprint-section, .sprint-bar, .sprint-lane).tone-4 { --sprint-bg: var(--sprint-tone-4); --sprint-stripe: var(--sprint-stripe-4); }
+.work-shell .sprint-section:is(.tone-backlog, .tone-before) { --sprint-bg: var(--sprint-backlog); --sprint-stripe: var(--sprint-backlog-stripe); }
+
+/* ---- page header: title · view mode … actions (switches on Активний спринт) --------------------------------------- */
+.work-shell .sprint-page .sprint-title-view { color: var(--tk-text-2); font-weight: 500; }
+.work-shell .sprint-page .tk-page-head { column-gap: 16px; margin-bottom: 16px; }
+.work-shell .sprint-page .tk-page-actions { flex: 0 1 auto; min-width: 0; max-width: 100%; justify-content: flex-end; }
+.work-shell .sprint-history-page .tk-page-title .sprint-back { justify-self: start; min-height: 28px; margin: 0 0 2px -8px; padding: 2px 8px; }
+/* Місяць | Тиждень, Список | Дошка: one framed control, the chosen half light blue (mock-up) */
+.work-shell .sprint-page .sprint-segment {
+  display: inline-flex;
+  flex: none;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: var(--tk-radius-sm);
+  background: var(--tk-surface);
+}
+.work-shell .sprint-page .sprint-segment button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tk-text);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: none;
+}
+.work-shell .sprint-page .sprint-segment button + button { border-left: 1px solid var(--tk-border); }
+.work-shell .sprint-page .sprint-segment button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--tk-bg); color: var(--tk-text); }
+.work-shell .sprint-page .sprint-segment button[aria-pressed="true"],
+.work-shell .sprint-page .sprint-segment button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--tk-primary-soft);
+  color: var(--tk-primary);
+  font-weight: 600;
+}
+
+/* ---- shared pieces: badges, meter -------------------------------------------------------------------------------- */
+.sprint-quarter {
+  padding: 1px 9px;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: 999px;
+  background: var(--tk-surface);
+  color: var(--tk-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sprint-active-badge,
+.sprint-closing-badge {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--tk-primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sprint-closing-badge { background: #c2410c; }
+/* [▬▬───] 6 / 21 виконано */
+.sprint-meter { display: inline-flex; align-items: center; gap: 12px; }
+.sprint-meter-bar {
+  display: block;
+  flex: none;
+  width: 140px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+.sprint-meter-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--tk-primary); transition: width 0.2s ease; }
+.sprint-meter-text { color: var(--tk-text-2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sprint-meter-text strong { color: var(--tk-text); font-weight: 700; }
+
+/* ---- «Активний спринт»: one bar under the title (РБ-044 / РБ-051) ------------------------------------------------ */
+.work-shell .sprint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 14px;
+  padding: 12px 18px;
+  border: 1px solid var(--tk-border);
+  border-left: 4px solid var(--sprint-stripe, var(--tk-primary));
+  border-radius: var(--tk-radius);
+  background: var(--tk-surface);
+}
+.work-shell .sprint-bar .sprint-name { flex: none; margin-right: 4px; font-size: 17px; }
+/* one row: long texts wrap inside their own column, the progress stays on the right (owner 2026-12-16) */
+.work-shell .sprint-bar { flex-wrap: nowrap; }
+.sprint-bar > :is(.sprint-quarter, .sprint-active-badge) { flex: none; }
+.sprint-bar > .sprint-meta { flex: 0 1 auto; min-width: 0; }
+.sprint-bar .sprint-meter { flex: none; margin-left: auto; }
+.sprint-week { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.work-shell .sprint-week .tk-btn-icon { min-width: 30px; min-height: 30px; padding: 0; }
+.sprint-week-range { min-width: 104px; color: var(--tk-text); font-size: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+.sprint-week-sprints { color: var(--tk-text-2); font-size: 13px; }
+
+/* ---- toolbar: row 1 [Активні N | Прострочені N]  type chips │ people; row 2 [search] [sort] [closed] … [Вид] ----- */
+.work-shell .sprint-page .sprint-toolbar { display: flex; flex-direction: column; }
+.sprint-toolbar-main { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0 20px; min-height: 48px; border-bottom: 1px solid var(--tk-border); }
+.work-shell .sprint-page .sprint-tabs { align-self: stretch; margin-bottom: -1px; }
+.work-shell .sprint-page .sprint-tabs button { min-height: 46px; padding: 6px 10px; }
+.work-shell .sprint-page .sprint-tabs .tk-tab-count,
+.work-shell .sprint-page .sprint-tabs button[aria-pressed="true"] .tk-tab-count {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 700;
+}
+.work-shell .sprint-page .sprint-tabs .tk-tab-count-danger { color: var(--tk-danger); }
+.sprint-toolbar-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; padding: 7px 0; }
+.sprint-toolbar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0 0; }
+.sprint-toolbar-extra { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.work-shell .sprint-page .sprint-toolbar .sprint-search { flex: 0 1 260px; width: 260px; max-width: 100%; }
+.work-shell .sprint-page .sprint-toolbar :is(.sprint-search input, .tk-sort-field select) { min-height: 36px; }
+.work-shell .sprint-page .sprint-toolbar .tk-sort-field select { width: 170px; }
+.work-shell .sprint-page .sprint-toolbar .tk-sort-direction { min-height: 36px; }
+.work-shell .sprint-page .sprint-toolbar .sprint-view-button { width: 36px; min-width: 36px; min-height: 36px; padding: 0; }
+.work-shell .sprint-page .sprint-closed-toggle { color: var(--tk-text); font-size: 14px; font-weight: 500; white-space: nowrap; }
+.sprint-type-chips,
+.sprint-people { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sprint-type-chips + .sprint-people { padding-left: 14px; border-left: 1px solid var(--tk-border); }
+.work-shell .sprint-page .sprint-type-chips button.sprint-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 11px;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: 999px;
+  background: var(--tk-surface);
+  color: var(--tk-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.work-shell .sprint-page .sprint-type-chips button.sprint-chip:hover:not(:disabled) { border-color: var(--tk-primary); background: var(--tk-surface); color: var(--tk-text); }
+.work-shell .sprint-page .sprint-type-chips button.sprint-chip[aria-pressed="true"],
+.work-shell .sprint-page .sprint-type-chips button.sprint-chip[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: #93b4f5;
+  background: var(--tk-primary-soft);
+  color: var(--tk-primary-hover);
+}
+.work-shell .sprint-page .sprint-type-chips button.sprint-chip[aria-disabled="true"] { cursor: not-allowed; }
+.sprint-chip-check { flex: none; }
+.sprint-chip-count { font-variant-numeric: tabular-nums; }
+.work-shell .sprint-page .sprint-people button.sprint-person {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tk-text);
+  font-size: 13px;
+  font-weight: 700;
+  transition: opacity 0.12s, box-shadow 0.12s;
+}
+.work-shell .sprint-page .sprint-people button.sprint-person.sprint-me { border-width: 1px; border-color: var(--tk-border-strong); background: var(--tk-surface); }
+.work-shell .sprint-page .sprint-people button.sprint-person.sprint-more { width: auto; padding: 0 8px; border: 0; background: #e8edf3; color: var(--tk-text-2); font-size: 12px; }
+.work-shell .sprint-page .sprint-people button.sprint-person:hover:not(:disabled) { border-color: var(--tk-primary); color: var(--tk-text); }
+.work-shell .sprint-page .sprint-people button.sprint-person.is-on,
+.work-shell .sprint-page .sprint-people button.sprint-person[aria-pressed="true"],
+.work-shell .sprint-page .sprint-people button.sprint-person[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--tk-primary);
+  background: var(--tk-primary-soft);
+  color: var(--tk-primary-hover);
+  box-shadow: 0 0 0 2px #bfdbfe;
+}
+.work-shell .sprint-page .sprint-people button.sprint-person.is-muted { opacity: 0.4; }
+.work-shell .sprint-page .sprint-people button.sprint-person.is-muted:hover { opacity: 0.85; }
+.work-shell .sprint-page .sprint-people .tk-btn-link { min-height: 28px; }
+.work-shell .sprint-content > .task-list-filters { margin: 14px 0 0; }
+.work-shell .sprint-content > .task-filter-chips { margin-top: 10px; }
+.work-shell .sprint-content > :is(.tk-bulkbar, .tk-bulk-result) { margin-top: 12px; border-radius: var(--tk-radius); }
+
+/* ---- sprint / Backlog blocks ------------------------------------------------------------------------------------ */
+.work-shell .sprint-content { min-width: 0; }
+.sprint-stack { display: flex; flex-direction: column; gap: 14px; padding: 16px 0 0; }
+.sprint-section {
+  position: relative;
+  border: 1px solid var(--tk-border);
+  border-left: 4px solid var(--sprint-stripe, var(--tk-border-strong));
+  border-radius: 12px;
+  background: var(--sprint-bg, var(--tk-surface));
+}
+.sprint-section.is-nodeadline { border-style: dashed; border-left-style: solid; }
+.sprint-section.tone-backlog { border: 1px dashed var(--tk-border-strong); }
+.sprint-section.is-drop-ready { outline: 2px dashed color-mix(in srgb, var(--sprint-stripe) 55%, transparent); outline-offset: 2px; }
+.sprint-section.is-drop-target { outline: 3px solid var(--sprint-stripe); outline-offset: 2px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--sprint-stripe) 18%, transparent); }
+/* sticky header inside its own section (РБ-043) */
+.sprint-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 52px;
+  padding: 8px 14px 8px 10px;
+  border-radius: 11px 11px 0 0;
+  background: var(--sprint-bg, var(--tk-surface));
+}
+.sprint-section.is-collapsed .sprint-head { border-radius: 11px; }
+.sprint-head-title { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.work-shell .sprint-name { margin: 0; color: var(--tk-text); font-size: 16px; font-weight: 700; line-height: 1.3; }
+.sprint-meta { color: var(--tk-text-2); font-size: 14px; }
+/* the header stays one row: the dates / count wrap inside their column, progress and «+ Завдання» keep the right edge */
+.sprint-head > .sprint-meta { flex: 1 1 140px; min-width: 0; }
+.sprint-head-end { display: flex; flex: 0 1 auto; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px 16px; min-width: 0; margin-left: auto; }
+.sprint-head-end > :is(.sprint-meter, .sprint-actions) { flex: none; }
+.sprint-head-hint { min-width: 0; color: var(--tk-text-3); font-size: 13px; }
+.sprint-actions { display: inline-flex; gap: 6px; }
+.work-shell .sprint-page button.sprint-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tk-text-2);
+}
+.work-shell .sprint-page button.sprint-toggle:hover:not(:disabled) { background: rgba(15, 23, 42, 0.07); color: var(--tk-text); }
+.work-shell .sprint-page button.sprint-toggle:disabled { opacity: 0.4; cursor: default; }
+/* the table sits flush inside the block (mock-up): white rows under the tinted header */
+.sprint-body { padding: 0; }
+.work-shell .sprint-page .sprint-body .tk-table-wrap { border: 0; border-top: 1px solid var(--tk-border); border-radius: 0 0 11px 11px; background: var(--tk-surface); }
+.work-shell .sprint-page .sprint-body .task-tree th { background: var(--tk-surface); }
+/* 20 top-level rows per page under each block's table */
+.work-shell .sprint-page .sprint-body .tk-pagination { margin: 0; padding: 8px 14px; border-top: 1px solid var(--tk-border); background: var(--tk-surface); border-radius: 0 0 11px 11px; }
+.work-shell .sprint-page .sprint-body .tk-table-wrap:has(+ .tk-pagination) { border-radius: 0; }
+.sprint-hint,
+.sprint-empty { margin: 0; padding: 12px 16px; font-size: 13px; }
+.sprint-body > .sprint-empty { border-top: 1px solid var(--tk-border); }
+/* the category column (mock-up: Назва · Статус · Пріоритет · Виконавець · Прогрес · Дедлайн) is in «Вид» */
+.work-shell .sprint-page:not(.show-category) .task-tree :is(.col-category, th:nth-child(8), td:nth-child(8)) { display: none; }
+.sprint-quarter-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 0;
+  color: var(--tk-text-3);
+  font-size: 13px;
+  font-weight: 600;
+}
+.sprint-quarter-divider::after { content: ""; flex: 1; height: 1px; background: var(--tk-border-strong); }
+/* П-20: «Завершені спринти» — the latest three on top of the planning stack */
+.sprint-completed { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px dashed var(--tk-border-strong); border-radius: 12px; background: var(--tk-surface); }
+.sprint-completed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.sprint-completed-head .tk-btn-link { margin-left: auto; }
+.work-shell .sprint-page .tk-page-actions .sprint-completed-button { flex-direction: row-reverse; gap: 4px; padding-right: 10px; }
+
+/* ---- rows ------------------------------------------------------------------------------------------------------- */
+.sprint-transfer {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: 999px;
+  background: var(--tk-surface);
+  color: var(--tk-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sprint-done-chip {
+  display: inline-flex;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #14532d;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sprint-progress { display: inline-flex; align-items: center; gap: 6px; color: var(--tk-text); font-size: 13px; white-space: nowrap; }
+.sprint-progress progress { width: 64px; height: 5px; accent-color: var(--tk-primary); }
+.sprint-progress-text { font-variant-numeric: tabular-nums; }
+.sprint-progress.is-done-in-sprint { color: #14532d; }
+.sprint-progress.is-done-in-sprint progress { accent-color: var(--tk-success); }
+.sprint-page .task-tree-overdue .task-tree-date,
+.sprint-page .task-tree-overdue .task-tree-date .tk-icon { color: var(--sprint-overdue); font-weight: 600; }
+.sprint-deadline-warning { display: inline-flex; margin-left: 4px; color: #b45309; }
+.sprint-page tr[data-draggable="true"] { cursor: grab; }
+.sprint-page tr[data-draggable="true"]:active { cursor: grabbing; }
+
+/* ---- move dialog ------------------------------------------------------------------------------------------------ */
+.sprint-target-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; margin: 8px 0; overflow: auto; }
+.work-shell .sprint-target-list button.sprint-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-radius-sm);
+  background: var(--tk-surface);
+  color: var(--tk-text);
+  font-weight: 400;
+  text-align: left;
+}
+.work-shell .sprint-target-list button.sprint-target.is-backlog { background: var(--sprint-backlog); }
+.work-shell .sprint-target-list button.sprint-target:hover:not(:disabled) { border-color: var(--tk-primary); background: #f8fbff; }
+.work-shell .sprint-target-list button.sprint-target:disabled { opacity: 0.55; cursor: default; }
+
+/* ---- board (У-041): status columns on the page, 10 cards per column with ▲ / ▼ ---------------------------------- */
+.sprint-card-body { padding: 16px 0 0; }
+.sprint-board { display: flex; flex-direction: column; gap: 16px; }
+.sprint-lane { border: 1px solid var(--tk-border); border-left: 4px solid var(--sprint-stripe, var(--tk-border-strong)); border-radius: 12px; background: var(--sprint-bg, var(--tk-bg)); }
+.sprint-lane.is-plain { border: 0; border-radius: 0; background: transparent; }
+.sprint-lane.is-nodeadline { border: 1px dashed var(--tk-border-strong); background: var(--tk-surface); }
+.sprint-lane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 10px 14px 0; font-size: 14px; }
+.sprint-lane-head .tk-muted { font-weight: 400; }
+.work-shell .sprint-page button.sprint-lane-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tk-text);
+  font-size: 14px;
+}
+.work-shell .sprint-page button.sprint-lane-toggle:hover:not(:disabled) { background: rgba(15, 23, 42, 0.05); }
+/* positioned: the cards' screen-reader texts (absolute) stay inside the scrolling columns, never widen the page */
+.sprint-columns { position: relative; display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(176px, 1fr)); align-items: start; gap: 12px; padding: 12px 14px 14px; overflow-x: auto; }
+.sprint-lane.is-plain .sprint-columns { padding: 0 0 4px; }
+.sprint-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 120px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--sprint-column);
+  transition: opacity 0.12s, box-shadow 0.12s;
+}
+.sprint-column[data-status="on_hold"] { background: #fbf1e6; }
+.sprint-column.is-allowed { box-shadow: inset 0 0 0 2px #93c5fd; }
+.sprint-column.is-over { background: #e8f0ff; box-shadow: inset 0 0 0 2px var(--tk-primary); }
+.sprint-column.is-blocked { opacity: 0.4; }
+.sprint-column-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 2px 2px; }
+.sprint-column-head .tk-badge,
+.sprint-column-head .tk-badge.task-status-special { padding: 0; background: transparent; box-shadow: none; font-size: 13px; font-weight: 700; }
+.sprint-column-head .tk-tab-count { min-width: 0; height: auto; padding: 0; background: transparent; color: var(--tk-text-3); font-size: 13px; font-weight: 600; }
+.sprint-card-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #e5e9f0;
+  border-radius: var(--tk-radius-sm);
+  background: var(--tk-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  cursor: grab;
+}
+.sprint-card-item:hover { border-color: var(--tk-border-strong); box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08); }
+.sprint-card-item.is-dragging { opacity: 0.5; }
+.sprint-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
+.sprint-card-head .sprint-transfer,
+.sprint-card-head .sprint-done-chip { margin-left: 0; }
+.work-shell .sprint-page button.sprint-card-title {
+  display: -webkit-box;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tk-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.work-shell .sprint-page button.sprint-card-title:hover:not(:disabled) { background: transparent; color: var(--tk-primary); }
+.sprint-card-title .task-tree-id { margin-right: 2px; color: var(--tk-text-3); font-weight: 500; }
+.sprint-card-title .sprint-card-kind { margin-right: 4px; color: var(--tk-text-3); vertical-align: -2px; }
+.sprint-card-item.is-done { background: #fbfcfd; }
+.work-shell .sprint-page .sprint-card-item.is-done button.sprint-card-title { color: var(--tk-text-3); text-decoration: line-through; }
+.sprint-card-item.is-done .sprint-card-meta { opacity: 0.7; }
+.sprint-card-parent { overflow: hidden; color: var(--tk-text-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.sprint-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 2px; color: var(--tk-text-2); font-size: 13px; }
+.sprint-card-progress { color: var(--tk-text-2); font-variant-numeric: tabular-nums; }
+.sprint-card-deadline { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; color: var(--tk-text-2); font-variant-numeric: tabular-nums; }
+.sprint-card-deadline.is-overdue { color: var(--sprint-overdue); font-weight: 600; }
+.sprint-column-pager { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 0 0; color: var(--tk-text-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.work-shell .sprint-page .sprint-column-pager button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-radius-sm);
+  background: var(--tk-surface);
+  color: var(--tk-text-2);
+}
+.work-shell .sprint-page .sprint-column-pager button:hover:not(:disabled) { border-color: var(--tk-primary); background: var(--tk-surface); color: var(--tk-primary); }
+.work-shell .sprint-page .sprint-column-pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+.sprint-board-note { display: flex; align-items: center; gap: 6px; margin: 14px 2px 0; font-size: 13px; }
+
+/* ---- «Історія спринтів» ----------------------------------------------------------------------------------------- */
+.sprint-history-quarter { display: flex; flex-direction: column; gap: 10px; }
+.work-shell .sprint-quarter-label { margin: 6px 0 0; color: var(--tk-text-3); font-size: 13px; font-weight: 600; line-height: 1.4; }
+.work-shell .sprint-history-quarter:first-child .sprint-quarter-label { margin-top: 0; }
+.sprint-history-card.is-open { background: var(--tk-surface); }
+.sprint-history-card.is-open .sprint-head { background: var(--tk-surface); }
+.sprint-history-line { color: var(--tk-text-2); }
+.sprint-history-card .sprint-body { padding: 4px 16px 16px; }
+.sprint-history-tiles { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; }
+.sprint-history-tile { display: flex; flex-direction: column; gap: 2px; width: 168px; padding: 12px 16px; border: 1px solid var(--tk-border); border-radius: var(--tk-radius); background: var(--tk-surface); }
+.sprint-history-tile strong { color: var(--tk-text); font-size: 24px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.sprint-history-tile.is-done strong { color: #15803d; }
+.sprint-history-tile.is-moved strong { color: var(--tk-primary); }
+.sprint-history-tile span { color: var(--tk-text-2); font-size: 13px; }
+.sprint-history-tile small { color: var(--tk-text-3); font-size: 11px; }
+.sprint-history-group { margin: 0 0 18px; }
+.work-shell .sprint-history-group h4 { margin: 0 0 8px; color: var(--tk-text); font-size: 15px; font-weight: 700; }
+.sprint-history-group summary { padding: 4px 0; cursor: pointer; }
+.sprint-history-group .tk-table-wrap { border-radius: var(--tk-radius-sm); }
+.sprint-history-group .tk-btn-link { margin-top: 6px; text-decoration: underline; }
+.sprint-history-name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.sprint-history-table td { vertical-align: middle; }
+
+/* ---- narrow layouts --------------------------------------------------------------------------------------------- */
+/* ≤1280: the name on the first line, the dates / count under it, progress and «+ Завдання» on the right of both */
+@media (max-width: 1280px) {
+  .sprint-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "toggle title end" "toggle meta end";
+    gap: 2px 10px;
+  }
+  .sprint-head:not(:has(> .sprint-toggle)) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title end" "meta end"; }
+  .sprint-head > .sprint-toggle { grid-area: toggle; }
+  .sprint-head > .sprint-head-title { grid-area: title; }
+  .sprint-head > .sprint-meta { grid-area: meta; }
+  .sprint-head > .sprint-head-end { grid-area: end; }
+  .sprint-head .sprint-meter-bar { width: 90px; }
+  .sprint-head-hint { max-width: 220px; text-align: right; }
+}
+/* tablet: the numbers carry the progress, the bar gives its room to the dates */
+@media (min-width: 761px) and (max-width: 900px) {
+  .sprint-head .sprint-meter-bar { display: none; }
+}
+@media (max-width: 760px) {
+  .sprint-head-hint { max-width: none; text-align: left; }
+  .work-shell .sprint-bar { flex-wrap: wrap; padding: 12px 14px; }
+  .sprint-head { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "toggle title" "toggle meta" "end end"; }
+  .sprint-head:not(:has(> .sprint-toggle)) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "end"; }
+  .sprint-head-end { flex-wrap: wrap; padding-top: 4px; }
+  .sprint-bar .sprint-meter { width: 100%; margin-left: 0; }
+  .sprint-bar .sprint-meter-bar { flex: 1; width: auto; }
+  .work-shell .sprint-page .sprint-toolbar .sprint-search { flex: 1 1 auto; width: auto; }
+  .sprint-head-end { justify-content: space-between; width: 100%; margin-left: 0; }
+  .sprint-history-tile { width: calc(50% - 5px); }
+  .sprint-columns { grid-template-columns: repeat(var(--cols, 4), minmax(220px, 82vw)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sprint-column,
+  .sprint-meter-bar > span,
+  .work-shell .sprint-page .sprint-people button.sprint-person { transition: none; }
+}
+
+/* ---- task card (РБ-046 / РБ-047 / РБ-050 / РБ-053) -------------------------------------------------------------- */
+.work-shell .task-deadline-overdue { display: inline-flex; align-items: center; gap: 4px; color: var(--sprint-overdue); font-weight: 700; }
+.work-shell .task-sprint-prop { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.work-shell .task-sprint-prop select { max-width: 220px; }
+.work-shell .task-sprint-path { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--sprint-backlog); font-size: 13px; }
+.work-shell .task-subtask-sprint { padding: 0 6px; border-radius: 999px; background: #eef2ff; color: #3730a3; font-size: 11px; white-space: nowrap; }

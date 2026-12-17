@@ -35,6 +35,7 @@ export const statusReasons = {
   STATUS_CANCEL_DENIED: "Скасувати може автор, директор або адміністратор.",
   STATUS_DENIED: "Змінювати статус може виконавець або той, хто має право редагувати завдання.",
   STATUS_INVALID: "Невідомий статус.",
+  BACKLOG_ACTIVE_STATE: "Спочатку поверніть завдання у «До виконання».",
 };
 // Every option of the selector: five primary statuses, a divider, then the special ones (У-022).
 // `perms` = { status, cancel } from tasks_details.permissions or the list row (can_status / can_cancel).
@@ -43,6 +44,9 @@ export function statusOptions(task, perms = {}) {
   const option = (value) => {
     if (value === from) return { value, current: true, disabled: true, reason: null };
     let reason = transitionProblem(task, value);
+    // Stage 4 П-22 / У-039 (server: the sprint rules, not the Stage 3 transition): Backlog means «no sprint», so In
+    // progress / Review / On hold go back to «До виконання» first
+    if (!reason && value === "backlog" && ["in_progress", "review", "on_hold"].includes(from)) reason = "BACKLOG_ACTIVE_STATE";
     if (!reason && value === "cancelled" && !perms.cancel) reason = "STATUS_CANCEL_DENIED";
     if (!reason && value !== "cancelled" && !perms.status) reason = "STATUS_DENIED";
     return { value, current: false, disabled: Boolean(reason), reason };

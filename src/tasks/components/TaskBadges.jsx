@@ -3,7 +3,7 @@ import TasksBadge from "./ui/TasksBadge";
 import TasksIcon from "./ui/TasksIcon";
 import { priorities, statuses } from "../labels.uk";
 import { canonicalStatus, SPECIAL } from "../statusModel";
-// Task-specific pills built on the shared TasksBadge: status (with overdue override), priority, category.
+// Task-specific pills built on the shared TasksBadge: status, priority, category.
 const statusTone = {
   backlog: "neutral",
   todo: "blue",
@@ -17,7 +17,8 @@ const statusTone = {
   blocked: "red",
 };
 // Special statuses (Призупинено / Скасовано) are drawn outlined so they never read as one of the five steps (РБ-032).
-export function StatusBadge({ status, overdue = false, deleted = false }) {
+// `suffix` joins a note into the same pill («Виконано · Лютий», the sprint history «Зараз»).
+export function StatusBadge({ status, overdue = false, deleted = false, suffix }) {
   const code = canonicalStatus(status);
   if (deleted)
     return (
@@ -25,15 +26,13 @@ export function StatusBadge({ status, overdue = false, deleted = false }) {
         {tr("Видалено")}
       </TasksBadge>
     );
-  if (overdue && !["completed", "cancelled", "on_hold", "backlog"].includes(code))
-    return (
-      <TasksBadge tone="red" dot>
-        {tr("Прострочено")}
-      </TasksBadge>
-    );
+  // Stage 4 РБ-050 / У-045: overdue is not a status — no «Прострочено» chip anywhere (list, board, card); the real status
+  // stays and the deadline itself is red (with a clock). `overdue` is still accepted from older callers and ignored.
+  void overdue;
   return (
     <TasksBadge tone={statusTone[code] || "neutral"} dot className={SPECIAL.includes(code) ? "task-status-special" : undefined}>
       {statuses[code] || code}
+      {suffix ? ` · ${suffix}` : null}
     </TasksBadge>
   );
 }

@@ -39,18 +39,22 @@ test('notification text names actor, action and task, hiding inaccessible tasks'
  assert.equal(notificationText({kind:'TASK_COMPLETED',actor:null,task:null,metadata:{}}).title,'Завдання недоступне')
 })
 test('hidden sections never resolve to Reports or Schedule and admin stays permission-gated',()=>{
- // Stage 3 (РБ-041): the landing section is «Завдання»; the retired «Робота» / «Планування» pages resolve to it
- assert.equal(resolveScreen('reports',['tasks.access']),'tasks');assert.equal(resolveScreen('schedule',['tasks.access','tasks.admin']),'tasks')
- assert.equal(resolveScreen('work',['tasks.access']),'tasks');assert.equal(resolveScreen('planning',['tasks.access','tasks.admin']),'tasks')
- assert.equal(resolveScreen('orders',['tasks.access']),'tasks');assert.equal(resolveScreen('trash',['tasks.access']),'trash')
- assert.equal(resolveScreen('settings',['tasks.access']),'tasks');assert.equal(resolveScreen('settings',['tasks.access','tasks.admin']),'settings')
- assert.deepEqual(availableSections(['tasks.access']).map(s=>s.id),['tasks','recurring']);assert.deepEqual(availableSections(['tasks.access','processes.read']).map(s=>s.id),['tasks','recurring','processes'])
+ // Stage 4 (РБ-048 / У-053, changes РБ-041): the start page is «Активний спринт»; old «Завдання» links (?view=tasks) and
+ // the retired «Планування» page open «Планування завдань», the retired «Робота» page «Активний спринт»
+ assert.equal(resolveScreen('reports',['tasks.access']),'active_sprint');assert.equal(resolveScreen('schedule',['tasks.access','tasks.admin']),'active_sprint')
+ assert.equal(resolveScreen('work',['tasks.access']),'active_sprint');assert.equal(resolveScreen('planning',['tasks.access','tasks.admin']),'tasks')
+ assert.equal(resolveScreen('tasks',['tasks.access']),'tasks');assert.equal(resolveScreen('sprint_history',['tasks.access']),'sprint_history')
+ assert.equal(resolveScreen('orders',['tasks.access']),'active_sprint');assert.equal(resolveScreen('trash',['tasks.access']),'trash')
+ assert.equal(resolveScreen('settings',['tasks.access']),'active_sprint');assert.equal(resolveScreen('settings',['tasks.access','tasks.admin']),'settings')
+ assert.deepEqual(availableSections(['tasks.access']).map(s=>s.id),['active_sprint','tasks','recurring']);assert.deepEqual(availableSections(['tasks.access','processes.read']).map(s=>s.id),['active_sprint','tasks','recurring','processes'])
 })
 test('РБ-041 / РБ-040: ?view= keeps the section, retired or unknown views fall back; the Work entry path is /robota/',async()=>{
  const {viewFromSearch,searchWithView,sections}=await import('../src/tasks/shell/navigation.js')
  assert.equal(viewFromSearch('?view=recurring&task=5'),'recurring');assert.equal(viewFromSearch('?view=<x>'),null);assert.equal(viewFromSearch(''),null)
- assert.equal(searchWithView('?task=5','recurring'),'?task=5&view=recurring');assert.equal(searchWithView('?view=planning&task=5','tasks'),'?task=5');assert.equal(searchWithView('','tasks'),'')
- assert.ok(!sections.some(s=>s.id==='trash'),'РБ-036: the trash stays in the account menu, not in the sidebar')
+ assert.equal(searchWithView('?task=5','recurring'),'?task=5&view=recurring');assert.equal(searchWithView('?view=planning&task=5','tasks'),'?view=tasks&task=5');assert.equal(searchWithView('','active_sprint'),'')
+ // «Кошик» stays in the account menu only (owner 2026-12-10, confirmed for Stage 4 on 2026-12-16)
+ const nav=await import('../src/tasks/shell/navigation.js')
+ assert.ok(!sections.some(s=>s.id==='trash'),'РБ-036: the trash stays in the account menu, not in the sidebar');assert.equal(nav.bottomSections,undefined)
  const {isWorkPath,WORK_PATH}=await import('../src/workEntry.js')
  assert.equal(WORK_PATH,'/robota/');assert.ok(isWorkPath('/robota/'));assert.ok(isWorkPath('/robota'));assert.ok(isWorkPath('/robota/orders'))
  assert.ok(!isWorkPath('/'));assert.ok(!isWorkPath('/robotax'));assert.ok(!isWorkPath('/index.html'))

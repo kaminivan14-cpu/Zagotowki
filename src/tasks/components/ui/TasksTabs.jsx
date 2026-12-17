@@ -1,5 +1,6 @@
 // Tasks-owned copy of src/ui/Tabs.jsx: the Tasks module styles and evolves it independently.
-// Underline or pill tabs with optional counters. items: [{ id, label, count, disabled, title }].
+// Underline or pill tabs with optional counters. items: [{ id, label, count, countTone, disabled, title }];
+// countTone (e.g. "danger") colours the counter.
 export default function TasksTabs({
   items,
   value,
@@ -21,7 +22,7 @@ export default function TasksTabs({
           onClick={() => onChange(item.id)}
         >
           {item.label}
-          {item.count != null && <span className="tk-tab-count">{item.count}</span>}
+          {item.count != null && <span className={`tk-tab-count ${item.countTone ? `tk-tab-count-${item.countTone}` : ""}`.trim()}>{item.count}</span>}
         </button>
       ))}
     </nav>

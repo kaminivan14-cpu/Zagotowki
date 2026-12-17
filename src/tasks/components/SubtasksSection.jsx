@@ -12,7 +12,8 @@ import { instantLabel } from "../dateTime";
 // toggle; progress always counts them. Quick create needs only a title.
 // D-106: each row's status is changed in place with the same selector as the task list (`onStatus`); rows from a server
 // without the selector fields (`can_status`) keep the plain badge.
-export default function SubtasksSection({ task, items: children = [], hidden = 0, progress, canCreate, run, busy, onOpen, onStatus, zone }) {
+// Stage 4 (РБ-047): `sprintOf(child)` names each subtask's sprint («Січень», «Беклог»); the progress stays overall.
+export default function SubtasksSection({ task, items: children = [], hidden = 0, progress, canCreate, run, busy, onOpen, onStatus, zone, sprintOf }) {
   const [showCompleted, setShowCompleted] = useState(false),
     [adding, setAdding] = useState(false);
   const completed = children.filter((c) => ["completed", "cancelled"].includes(c.status));
@@ -49,7 +50,7 @@ export default function SubtasksSection({ task, items: children = [], hidden = 0
                 busy={busy}
                 checklistOpen={Number(c.checklist_open) || 0}
                 timeRecorded={Number(c.actual_minutes) > 0}
-                onSubmit={(status, reason) => onStatus(c, status, reason)}
+                onSubmit={(status, reason, opts) => onStatus(c, status, reason, opts)}
                 errorAction={(code) =>
                   ["SUBTASKS_INCOMPLETE", "DEPENDENCY_INCOMPLETE", "ASSIGNEE_REQUIRED"].includes(code)
                     ? { label: tr("Відкрити підзавдання"), onClick: () => onOpen(c) }
@@ -70,13 +71,14 @@ export default function SubtasksSection({ task, items: children = [], hidden = 0
               <TasksProgressBar progress={c.progress} compact />
             </span>
             <small className="tk-muted task-subtask-deadline">{c.deadline_at ? instantLabel(c.deadline_at, zone) : ""}</small>
+            {sprintOf && sprintOf(c) && <small className="task-subtask-sprint">{tr("спринт: {name}", { name: sprintOf(c) })}</small>}
           </li>
         ))}
       </ul>
       {hidden > 0 && <p className="tk-muted">{tr("Ще {n} підзавдань недоступні для перегляду.", { n: hidden })}</p>}
       {canCreate && !finished && (
         adding ? (
-          <QuickCreateInput parentId={task.id} run={run} busy={busy} onCreated={() => setAdding(false)} onCancel={() => setAdding(false)} />
+          <QuickCreateInput parentId={task.id} run={run} busy={busy} extraArgs={sprintOf ? { deadline_at: null } : undefined} onCreated={() => setAdding(false)} onCancel={() => setAdding(false)} />
         ) : (
           <TasksButton size="sm" variant="link" icon="plus" disabled={busy} onClick={() => setAdding(true)}>
             {tr("Додати підзавдання")}

@@ -14,6 +14,8 @@ import RecurringTemplateDialog from "../components/RecurringTemplateDialog";
 import { MultiSelectFilter, FilterChips } from "../components/TaskFilters";
 import { priorities } from "../labels.uk";
 import { emptyFilterValue } from "../taskFilters";
+import { PeopleRow } from "../components/SprintParts";
+import { readPref, writePref, prefKey } from "../sprints";
 // «Періодичні завдання» (РБ-023): hierarchical template list (expand / collapse like the task list, РБ-007) with
 // title, rule, assignee, next run and Active / Inactive (РБ-025), filtered Active / Inactive / All. Instances appear in
 // the ordinary task lists a calendar month before their date; later ones are visible only here.
@@ -37,6 +39,27 @@ function readView(employee) {
   }
 }
 const emptyFilters = { priorities: [], assignees: [], categories: [], departments: [] };
+// Stage 4 РБ-054: the quick people row edits the same «Виконавець» filter (filters.assignees); the selection is kept for
+// the browser session. Counts come from the list without the people selection (all other filters applied), so the row
+// shows everyone of the current result — only people of templates the caller can read (server visibility).
+const peopleKey = (employee) => prefKey(employee, "recurring:people");
+const session = () => {
+  try {
+    return globalThis.sessionStorage;
+  } catch {
+    return undefined;
+  }
+};
+const countPeople = (items) => {
+  const m = new Map();
+  for (const r of items || []) {
+    if (r.match === false || !r.assignee) continue;
+    const cur = m.get(r.assignee.id) || { ...r.assignee, count: 0 };
+    cur.count++;
+    m.set(r.assignee.id, cur);
+  }
+  return [...m.values()].sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name)));
+};
 export default function RecurringScreen({ context, run, busy, revision, people, onCreate, openTemplate, onOpenTemplate }) {
   const [data, setData] = useState(null),
     [error, setError] = useState(""),
@@ -44,8 +67,15 @@ export default function RecurringScreen({ context, run, busy, revision, people, 
     [search, setSearch] = useState(""),
     [collapsed, setCollapsed] = useState(() => new Set()),
     [view, setView] = useState(() => readView(context.employee_id)),
-    [filters, setFilters] = useState(emptyFilters),
+    [filters, setFilters] = useState(() => {
+      const saved = readPref(peopleKey(context.employee_id), [], session());
+      return { ...emptyFilters, assignees: Array.isArray(saved) ? saved : [] };
+    }),
+    [basis, setBasis] = useState(null),
     [showFilters, setShowFilters] = useState(false);
+  useEffect(() => {
+    writePref(peopleKey(context.employee_id), filters.assignees, session());
+  }, [context.employee_id, filters.assignees]);
   useEffect(() => {
     try {
       sessionStorage.setItem(viewKey(context.employee_id), view);
@@ -61,6 +91,14 @@ export default function RecurringScreen({ context, run, busy, revision, people, 
       read("tasks_recurring_list", { p_query: q })
         .then((d) => alive && (setData(d), setError("")))
         .catch((e) => alive && setError(errorText(e)));
+      // people row: the same query without the people selection
+      if (q.assignees) {
+        const rest = { ...q };
+        delete rest.assignees;
+        read("tasks_recurring_list", { p_query: rest })
+          .then((d) => alive && setBasis(d))
+          .catch(() => alive && setBasis(null));
+      } else if (alive) setBasis(null);
     }, search ? 200 : 0);
     return () => {
       alive = false;
@@ -140,6 +178,9 @@ export default function RecurringScreen({ context, run, busy, revision, people, 
               {filterCount > 0 && <span className="tk-tab-count">{filterCount}</span>}
             </TasksButton>
           </div>
+        </div>
+        <div className="tk-list-toolbar sprint-toolbar recurring-people">
+          <PeopleRow people={countPeople((filters.assignees.length ? basis : data)?.items)} me={context.employee_id} selected={filters.assignees} onChange={(v) => setFilter("assignees", v)} />
         </div>
         {showFilters && (
           // РБ-033: the same multi-select filters as the task list (OR inside, AND between)

@@ -5,7 +5,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { read, mutate, errorText, operationKey } from "./client";
 import { useWorktime } from "../worktime/context";
 import { TaskFeedback } from "./feedback";
-import TaskListScreen from "./screens/TaskListScreen";
+// Stage 4 (РБ-048): «Завдання» became «Планування завдань» (grouped by sprints); the former list screen stays in the
+// code base (not routed), like the retired Stage 3 pages.
+// import TaskListScreen from "./screens/TaskListScreen";
+import SprintPlanningScreen from "./screens/SprintPlanningScreen";
+import ActiveSprintScreen from "./screens/ActiveSprintScreen";
+import SprintHistoryScreen from "./screens/SprintHistoryScreen";
 // TODO: Retired by РБ-041 (Stage 3): the «Робота» and «Планування» pages are no longer routed (their URLs resolve to
 // «Завдання»). Files, RPCs and data are kept (dependency report: docs/implementation/stage3-audit.md §4).
 // import WorkScreen from "./screens/WorkScreen";
@@ -34,6 +39,8 @@ import TasksButton from "./components/ui/TasksButton";
 import TasksStateMessage from "./components/ui/TasksStateMessage";
 import TrashToast from "./components/TrashToast";
 import "./tasks.css";
+// shared list / tree / trash table styles (formerly loaded only with the «Завдання» list screen, retired by Stage 4)
+import "./screens/task-list.css";
 // TODO: The shared primitives stylesheet is no longer loaded by Tasks; the Tasks UI library owns its styles.
 // import "../ui/ui.css";
 import "./components/ui/tasks-ui.css";
@@ -59,7 +66,8 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
     [backendOutdated, setBackendOutdated] = useState(false),
     // The unread counter could not be refreshed (not "zero notifications"): the bell says so (D-52).
     [unreadStale, setUnreadStale] = useState(false),
-    // РБ-041: «Завдання» is the landing section; `?view=` reopens another one (old / unknown views → «Завдання»)
+    // РБ-048 / У-053: «Активний спринт» is the landing section; `?view=` reopens another one (?view=tasks = «Планування
+    // завдань»; retired / unknown views → their successor / the start page)
     [screen, setScreen] = useState(() =>
       typeof window === "undefined" ? HOME : viewFromSearch(window.location.search) || HOME,
     ),
@@ -215,6 +223,7 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
   // РБ-027: «Створити» preselects the type of the section it was pressed in.
   const createHere = () =>
     setCreating({ type: current === "recurring" ? "recurring" : current === "processes" ? "process" : "ordinary" });
+  const sprintScreens = ["active_sprint", "tasks", "sprint_history"];
   const canCreate =
     capabilities.includes("tasks.create.self") ||
     capabilities.includes("tasks.assign");
@@ -279,7 +288,7 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             docs/work-module-audit.md §2 for reference; no functionality was removed. */}
         <main
           className={`work-main ${
-            current === "tasks"
+            sprintScreens.includes(current)
               ? "task-list-main"
               : current === "processes"
                 ? "processes-main"
@@ -313,10 +322,19 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             </p>
           </div>
           {current === "tasks" ? (
-            <TaskListScreen
+            <SprintPlanningScreen
               {...props}
+              onNavigate={setScreen}
               onCreate={(initial) => setCreating(initial || true)}
             />
+          ) : current === "active_sprint" ? (
+            <ActiveSprintScreen
+              {...props}
+              onNavigate={setScreen}
+              onCreate={(initial) => setCreating(initial || true)}
+            />
+          ) : current === "sprint_history" ? (
+            <SprintHistoryScreen {...props} onNavigate={setScreen} />
           ) : current === "processes" ? (
             <ProcessesScreen
               {...props}
@@ -352,9 +370,10 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             initialEmployeeId={creating.employee_id}
             initialParent={creating.parent}
             initialType={creating.type || "ordinary"}
+            initialSprint={creating.sprint}
             onTaskCreated={() => {
-              // РБ-027: land in the object's section; planning keeps its own create flow
-              if (!creating.planned_date && current !== "tasks") setScreen("tasks");
+              // РБ-027: land in the object's section (Stage 4: both sprint pages are task sections)
+              if (!creating.planned_date && !sprintScreens.includes(current)) setScreen("tasks");
             }}
             onRecurringCreated={(template) => {
               setScreen("recurring");

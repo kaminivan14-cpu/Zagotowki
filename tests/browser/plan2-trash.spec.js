@@ -34,7 +34,7 @@ test('РБ-020 trash: who, when, days left, parent context, restore with confirm
   { id: 41, root_task_id: 7, title: 'Видалений проєкт', subtasks: 3, deleted_at: '2030-10-01T10:00:00Z', purge_at: '2030-10-31T10:00:00Z', days_left: 12, deleted_by: person(8, 'Іван'), parent: { id: 2, title: 'Батько', active: false }, can_restore: true },
  ] }
  const { commands } = await setup(page, { overrides: { tasks_trash: () => trash } })
- await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Кошик', exact: true }).click()
+ await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.locator('.work-header').getByRole('button', { name: 'Кошик', exact: true }).click()
  await expect(page.getByRole('heading', { name: 'Кошик' })).toBeVisible() // Stage 3 (РБ-036) name of the same screen
  const r = page.locator('.task-trash-table tbody tr'); await expect(r).toHaveCount(1)
  await expect(r).toContainText('Видалений проєкт'); await expect(r.locator('td').nth(1)).toHaveText('3'); await expect(r).toContainText('Іван'); await expect(r).toContainText('12 дн.')
@@ -60,7 +60,7 @@ for (const width of [1024, 1440, 375])
   // the long title is the newest deletion, so it is the first row (Stage 3: newest first)
   const trash = { all: true, items: [{ ...item(1, long, { id: 2, title: `Батьківське завдання з дуже довгою назвою ${long}`, active: true }), deleted_at: '2030-10-02T10:00:00Z' }, item(2, 'TTest1', null)] }
   await setup(page, { width, overrides: { tasks_trash: () => trash } })
-  await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.getByRole('button', { name: 'Кошик', exact: true }).click()
+  await page.getByRole('button', { name: 'Обліковий запис', exact: true }).click(); await page.locator('.work-header').getByRole('button', { name: 'Кошик', exact: true }).click()
   const title = page.locator('.task-trash-table tbody tr').first().locator('.task-trash-title')
   await expect(title).toHaveAttribute('title', `#101 ${long}`)
   if (width < 600) { expect(await layoutIssues(page)).toEqual([]); return } // the table scrolls inside its own region on phones

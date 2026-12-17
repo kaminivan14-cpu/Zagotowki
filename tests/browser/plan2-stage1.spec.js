@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { setup, person, row, detailsWith } from './plan2-mock.js'
+import { stage4Data } from './stage4-mock.js'
 // Plan 2 Stage 1 UI (task2.md РБ-015 … РБ-019, РБ-021, РБ-026). Every Supabase call is mocked; no network, no
 // screenshots. The server rules themselves are proven in tests/plan2-stage1.test.mjs.
 test('РБ-015 checklist: inline rename (Enter, Esc, blur once), reorder by keyboard buttons, delete', async ({ page }) => {
@@ -60,32 +61,36 @@ test('РБ-016 + РБ-021: Activity collapsed with count; comment menu follows s
 
 test('РБ-017/РБ-018: Show closed off by default, multi-select filters with counts, clear one and clear all', async ({ page }) => {
  const { calls } = await setup(page)
- const lists = () => calls.filter(c => c.name === 'tasks_list').map(c => c.args.p_query)
- await expect.poll(() => lists().at(-1)?.show_closed).toBe(false)
+ // Stage 4: «Планування завдань» reads tasks_sprint_data once and applies the filters to its rows (no tasks_list query)
+ expect(calls.some(c => c.name === 'tasks_sprint_data')).toBe(true)
+ await expect(page.getByLabel('Показати закриті')).not.toBeChecked()
  await expect(page.locator('.task-tree-row', { hasText: 'Закрите' })).toHaveCount(0)
  await page.getByLabel('Показати закриті').check(); await page.getByRole('button', { name: 'Розгорнути: Корінь', exact: true }).click()
  await expect(page.locator('.task-tree-row.is-closed', { hasText: 'Закрите' })).toHaveCount(1)
  await page.getByRole('button', { name: 'Фільтри', exact: true }).click()
  await page.getByRole('button', { name: 'Статус', exact: true }).click()
- await page.getByLabel('Беклог', { exact: true }).check(); await page.getByLabel('В роботі', { exact: true }).check(); await page.keyboard.press('Escape')
+ const statusPanel = page.locator('.task-multi-panel') // the Backlog sprint section is labelled «Беклог» too
+ await statusPanel.getByLabel('Беклог', { exact: true }).check(); await statusPanel.getByLabel('В роботі', { exact: true }).check(); await page.keyboard.press('Escape')
  await expect(page.getByRole('button', { name: 'Статус (2)', exact: true })).toBeVisible()
  await page.getByRole('button', { name: 'Пріоритет', exact: true }).click(); await page.getByLabel('Високий', { exact: true }).check(); await page.getByLabel('Критичний', { exact: true }).check(); await page.keyboard.press('Escape')
- await expect.poll(() => lists().at(-1)).toMatchObject({ statuses: ['backlog', 'in_progress'], priorities: ['high', 'critical'], show_closed: true })
+ await expect(page.locator('.task-filter-chips')).toContainText('Статус: Беклог, В роботі'); await expect(page.locator('.task-filter-chips')).toContainText('Пріоритет: Високий, Критичний')
  await page.getByRole('button', { name: /^Прибрати фільтр: Статус/ }).click()
- await expect.poll(() => lists().at(-1)).toMatchObject({ statuses: [], priorities: ['high', 'critical'] })
+ await expect(page.locator('.task-filter-chips')).not.toContainText('Статус:'); await expect(page.locator('.task-filter-chips')).toContainText('Пріоритет: Високий, Критичний')
  await page.locator('.task-filter-chips').getByRole('button', { name: 'Скинути фільтри', exact: true }).click()
- await expect.poll(() => lists().at(-1)).toMatchObject({ statuses: [], priorities: [] })
+ await expect(page.locator('.task-filter-chips')).toHaveCount(0)
  // the switch survives a reload within the session …
- await page.reload(); await page.getByRole('navigation', { name: 'Розділи роботи' }).getByRole('button', { name: 'Завдання', exact: true }).click()
+ await page.reload(); await page.getByRole('navigation', { name: 'Розділи роботи' }).getByRole('button', { name: 'Планування завдань', exact: true }).click()
  await expect(page.getByLabel('Показати закриті')).toBeChecked()
  // … and is cleared when the session ends (sign-out handler / new login)
  await page.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.startsWith('tasks-show-closed:')) sessionStorage.removeItem(k) })
- await page.reload(); await page.getByRole('navigation', { name: 'Розділи роботи' }).getByRole('button', { name: 'Завдання', exact: true }).click()
+ await page.reload(); await page.getByRole('navigation', { name: 'Розділи роботи' }).getByRole('button', { name: 'Планування завдань', exact: true }).click()
  await expect(page.getByLabel('Показати закриті')).not.toBeChecked()
 })
 
 for (const width of [375, 1440]) test(`РБ-019 counters: one column for 1- and 3-digit values, no shift between states ${width}`, async ({ page }) => {
- await setup(page, { width })
+ // Stage 4: the view counters come from the sprint rows — 7 mine, 123 relevant, 999 in all, every one overdue
+ const many = Array.from({ length: 999 }, (_, i) => ({ id: 1000 + i, title: `T${i}`, status: 'todo', priority: 'medium', overdue: true, deadline_at: '2030-09-01T10:00:00Z', mine: i < 7, team: false, relevant: i < 123, assignee: null }))
+ await setup(page, { width, overrides: { tasks_sprint_data: () => stage4Data('tasks_sprint_data', {}, { items: many, today: '2030-10-02' }) } })
  const tabs = page.locator('.tk-list-tabs button')
  const geometry = () => tabs.evaluateAll(b => b.map(e => { const r = e.getBoundingClientRect(), c = e.querySelector('.tk-tab-count').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.width), Math.round(c.top - r.top), Math.round(c.height)] }))
  const before = await geometry()
@@ -106,7 +111,7 @@ test('РБ-026: create a Backlog task without assignee and deadline; leaving Bac
  const { commands } = await setup(page, { details: () => ({ task: row(3, 'Ідея', { status: 'backlog', assigned_to_employee_id: null, deadline_at: null }), assignee: null, creator: person(6, 'Олена'), ancestors: [], children: [], checklist: [], events: [], events_total: 1, permissions: { status: true, cancel: true, edit: true, assign: true, delete: true, checklist: true, checklist_toggle: true } }) })
  await page.getByRole('button', { name: 'Створити завдання', exact: true }).first().click(); const d = page.getByRole('dialog')
  await d.getByLabel('Назва', { exact: true }).fill('Ідея на потім'); await d.getByLabel('Статус', { exact: true }).selectOption('backlog')
- await d.getByLabel('Виконавець', { exact: true }).selectOption(''); await d.locator('.tk-create-side .task-datetime-field input[type=text]').fill('')
+ await d.getByLabel('Виконавець', { exact: true }).selectOption(''); await expect(d.locator('.tk-create-side .task-datetime-field input[type=text]')).toBeDisabled() // Stage 4 У-039: Backlog has no deadline
  await d.getByRole('button', { name: 'Створити', exact: true }).click()
  await expect.poll(() => commands().find(c => c.p_action === 'create')?.p_args).toMatchObject({ title: 'Ідея на потім', status: 'backlog' })
  const args = commands().find(c => c.p_action === 'create').p_args
@@ -137,16 +142,22 @@ for (const width of [375, 1440])
 
 // Owner request 2026-11-24: a long view description («Релевантні мені») must not push the actions onto their own line on
 // laptop widths — the description wraps (≤ 2 lines) beside the actions; narrow layouts still stack, without overflow.
-for (const [width, sameRow] of [[1100, true], [1440, true], [1024, false], [375, false]])
+// Stage 4 (mock-up, owner 2026-12-16): the planning header carries [Показати закриті] [Завершені спринти] [Фільтри]
+// [Створити завдання] — beside the full title at 1440 px; on narrower laptops the four actions take their own row
+// (no overflow, the title stays whole).
+for (const [width, sameRow] of [[1100, false], [1440, true], [1024, false], [375, false]])
  test(`list header keeps the actions beside a long view description (${width})`, async ({ page }) => {
   await setup(page, { width })
   await page.locator('.task-list-view-trigger').click()
   await page.getByRole('option', { name: /Релевантні мені/ }).click()
-  await expect(page.locator('.tk-page-description')).toHaveText('Ви виконавець, автор, учасник або відповідальний за процес.')
+  // Stage 4: the planning page keeps its own description under the title (mock-up), whatever the view mode
+  await expect(page.locator('.tk-page-description')).toHaveText('Активний спринт, 3 наступні та беклог. Перетягуйте завдання між ними.')
   const m = await page.evaluate(() => {
    const head = document.querySelector('.tk-page-head'), title = head.querySelector('.tk-page-title'), actions = head.querySelector('.tk-page-actions'), desc = head.querySelector('.tk-page-description'), r = e => e.getBoundingClientRect()
-   return { sameRow: Math.abs(r(actions).top - r(title).top) < 8, lines: Math.round(r(desc).height / parseFloat(getComputedStyle(desc).lineHeight)), titleRow: Math.round(r(title.firstElementChild).height), overflow: document.documentElement.scrollWidth > innerWidth }
+   const h2 = title.querySelector('h2')
+   return { sameRow: Math.abs(r(actions).top - r(title).top) < 8, lines: Math.round(r(desc).height / parseFloat(getComputedStyle(desc).lineHeight)), titleRow: Math.round(r(title.firstElementChild).height), overflow: document.documentElement.scrollWidth > innerWidth, truncated: h2.scrollWidth > h2.clientWidth + 1 }
   })
+  if (!sameRow && width >= 1024) expect(m.truncated).toBe(false) // with the actions on their own row the title is whole
   expect(m.sameRow).toBe(sameRow)
   if (sameRow) expect(m.lines).toBeLessThanOrEqual(2)
   expect(m.titleRow).toBeLessThanOrEqual(44) // the view selector itself stays on one line
@@ -156,7 +167,8 @@ for (const [width, sameRow] of [[1100, true], [1440, true], [1024, false], [375,
 // Owner decision 2026-11-24: pages are made of top-level rows, so the footer shows the row range and, separately, the
 // number of matching tasks — «Показано рядки 1–10 з 44 · 45 завдань» (the same number as the active tab).
 for (const [matching, label] of [[45, '45 завдань'], [21, '21 завдання']])
- test(`list footer: row range plus matching task count (${matching})`, async ({ page }) => {
+ // Stage 4 (РБ-043): the planning page shows whole sprint groups (no pages); the footer of the former list is not on it.
+ test.skip(`list footer: row range plus matching task count (${matching})`, async ({ page }) => {
   const list = () => ({ items: [row(1, 'Корінь')], total: 44, matching, page: 1, page_size: 10, counts: { all: matching + 8, active: matching, completed: 8, overdue: 0 }, views: { my: matching, team: 0, relevant: 47, all: 81 }, show_closed: false, team_available: false, assignees: [] })
   await setup(page, { overrides: { tasks_list: list } })
   await expect(page.getByText(`Показано рядки 1–10 з 44 · ${label}`, { exact: true })).toBeVisible()

@@ -8,7 +8,10 @@ import { completeTask } from './helpers/stage3.mjs'
 // П-13 (root progress), РБ-034 for process templates (step / run department → task department, new launches only).
 // Fixture (helpers/work-db.mjs): 5 specialist reporting to 2, 6 administrator.
 const step = (title, role, extra = {}) => ({ key: randomUUID(), title, description: '', responsible_role: role, estimated_minutes: 30, priority: 'medium', parallel: true, depends_on: [], raci: { accountable: [], consulted: [], informed: [] }, result_type: 'done', checklist: [], attachments: [], offset_days: 0, ...extra })
-const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
+// Company calendar days (Europe/Warsaw, the zone of app_private.task_today()). A UTC date is still «yesterday» between
+// 00:00 and 01:00/02:00 Warsaw time, and the server refuses a launch that starts in the past (INVALID_PLAN_DATE).
+const companyToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(new Date())
+const day = n => { const d = new Date(`${companyToday}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 
 async function launchFiveSteps({ cmd, as, sql }, { archivedDepartment = false } = {}) {
  await sql(`INSERT INTO public."Departments"(id,code,name,active) OVERRIDING SYSTEM VALUE VALUES(901,'s3a','S3 Alpha',true),(902,'s3b','S3 Beta',true),(903,'s3c','S3 Archived',${!archivedDepartment})`)

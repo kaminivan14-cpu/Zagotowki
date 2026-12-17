@@ -284,9 +284,9 @@ export default function TaskListScreen({
   const parents = parentIds(items);
   // РБ-032: the status of a row is changed in place (no «Розпочати» / «Запланувати» step); a refusal is explained in
   // the row's own status panel
-  const changeStatus = async (t, status, reason) => {
+  const changeStatus = async (t, status, reason, opts) => {
     let failure = null;
-    const ok = await run("status", { task_id: t.id, version: t.version, status, ...(reason ? { reason } : {}) }, { onError: (e) => (failure = e) });
+    const ok = await run("status", { task_id: t.id, version: t.version, status, ...(reason ? { reason } : {}), ...(opts?.confirm ? { confirm: true } : {}) }, { onError: (e) => (failure = e) });
     return ok ? null : failure || new Error("PENDING_OPERATION");
   };
   // РБ-020 / У-010: author, Director or Administrator (tasks.delete.any). Mirrors the server rule; the server decides.

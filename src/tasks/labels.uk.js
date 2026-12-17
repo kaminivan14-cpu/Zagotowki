@@ -68,6 +68,8 @@ export const events = localized({
   COMMENT_EDITED: "Коментар змінено",
   COMMENT_DELETED: "Коментар видалено",
   TASK_STATUS_CHANGED: "Змінено статус",
+  // Stage 4 (РБ-046 / РБ-053): a move between sprints / Backlog (automatic rollovers have their own wording)
+  TASK_SPRINT_CHANGED: "Змінено спринт",
   TASK_DEPARTMENT_CHANGED: "Змінено відділ",
   TASK_TIMER_STARTED: "Таймер запущено",
   TASK_TIMER_STOPPED: "Таймер зупинено",

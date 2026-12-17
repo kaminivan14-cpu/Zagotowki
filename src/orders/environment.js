@@ -4,7 +4,8 @@ export function moduleAllowed(environment, role, module, capabilities) {
     (environment !== "production" ||
       module === "production" ||
       module === "audit" ||
-      ["administrator", "manager"].includes(role) ||
+      // owner ⊇ administrator (D-66): every module the administrator sees on Production
+      ["owner", "administrator", "manager"].includes(role) ||
       (module === "tasks" &&
         ["owner", "director", "expert", "specialist"].includes(role)) ||
       (module === "orders" &&

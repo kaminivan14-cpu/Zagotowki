@@ -35,8 +35,20 @@ export default function TaskTreeTable({
   canCreate,
   // РБ-034: optional «Відділ» column (switched in «Вид»)
   showDepartment = false,
-  // РБ-032: in-place status change; async (task, status, reason) => null | error
+  // РБ-032: in-place status change; async (task, status, reason, opts) => null | error
   onStatus,
+  // Stage 4 (sprint views) — all optional; without them the table renders exactly as before:
+  // progressCell(t) → the sprint-local progress (РБ-047), titleExtras(t) → «↪ N», «Виконано в спринті», contextLabel(t)
+  // → «контекст · спринт Грудень», menuItems(t) → «Перемістити в спринт…», rowProps(t) → drag source props,
+  // deadlineExtras(t) → the deadline / sprint mismatch mark (У-043), quickCreateArgs → extra args of the inline subtask
+  progressCell,
+  titleExtras,
+  contextLabel,
+  menuItems,
+  rowProps,
+  deadlineExtras,
+  quickCreateArgs,
+  label,
 }) {
   const [quick, setQuick] = useState(null),
     // Columns hidden by the responsive rules (category ≤1280px, priority ≤1100px) must not be spanned by the
@@ -62,8 +74,8 @@ export default function TaskTreeTable({
   const toggleSelect = (id) =>
     onSelectedChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   return (
-    <div className={`tk-table-wrap task-tree-wrap ${compact ? "compact" : ""}`.trim()} role="region" aria-label={tr("Список завдань")} tabIndex={0}>
-      <table ref={tableRef} className="tk-table task-tree" role="treegrid" aria-label={tr("Список завдань")}>
+    <div className={`tk-table-wrap task-tree-wrap ${compact ? "compact" : ""}`.trim()} role="region" aria-label={label || tr("Список завдань")} tabIndex={0}>
+      <table ref={tableRef} className="tk-table task-tree" role="treegrid" aria-label={label || tr("Список завдань")}>
         {/* One column grid for headings and cells (widths in task-list.css). */}
         <colgroup>
           <col className="col-select" />
@@ -114,6 +126,7 @@ export default function TaskTreeTable({
                   role="row"
                   aria-level={t.depth + 1}
                   aria-expanded={expandable ? open : undefined}
+                  {...(rowProps?.(t) || {})}
                 >
                   <td className="task-tree-select">
                     <input
@@ -179,7 +192,8 @@ export default function TaskTreeTable({
                             ` (${String(statuses[canonicalStatus(t.parent_ref.status)] || "").toLowerCase()})`}
                         </button>
                       )}
-                      {!t.match && <span className="task-tree-context">{tr("контекст")}</span>}
+                      {titleExtras?.(t)}
+                      {!t.match && <span className="task-tree-context">{contextLabel?.(t) || tr("контекст")}</span>}
                     </div>
                   </td>
                   <td className="task-tree-status">
@@ -191,7 +205,8 @@ export default function TaskTreeTable({
                         busy={busy}
                         checklistOpen={(t.checklist || []).filter((c) => !c.completed).length}
                         timeRecorded={Number(t.actual_minutes) > 0}
-                        onSubmit={(status, reason) => onStatus(t, status, reason)}
+                        onSubmit={(status, reason, opts) => onStatus(t, status, reason, opts)}
+                        zone={zone}
                         errorAction={(code) =>
                           ["SUBTASKS_INCOMPLETE", "DEPENDENCY_INCOMPLETE", "ASSIGNEE_REQUIRED"].includes(code)
                             ? { label: tr("Відкрити завдання"), onClick: () => onOpen(t) }
@@ -216,12 +231,15 @@ export default function TaskTreeTable({
                     )}
                   </td>
                   <td>
-                    <TasksProgressBar progress={t.progress} compact label={tr("Прогрес: {name}", { name: t.title })} />
+                    {progressCell ? progressCell(t) : <TasksProgressBar progress={t.progress} compact label={tr("Прогрес: {name}", { name: t.title })} />}
                   </td>
                   <td className={t.overdue ? "task-tree-overdue" : ""}>
                     <span className="task-tree-date">
-                      <TasksIcon name="calendar" size={14} />
+                      {/* РБ-050: the overdue deadline is red and carries a clock — the status itself is unchanged */}
+                      <TasksIcon name={t.overdue && deadlineExtras ? "clock" : "calendar"} size={14} />
                       {deadlineLabel(t.deadline_at, zone)}
+                      {t.overdue && deadlineExtras && <span className="sr-only">{tr("прострочено")}</span>}
+                      {deadlineExtras?.(t)}
                     </span>
                   </td>
                   <td>
@@ -247,6 +265,7 @@ export default function TaskTreeTable({
                         canCreate && t.status !== "completed" && t.status !== "cancelled"
                           ? { label: tr("Додати підзавдання"), icon: "subtask", onSelect: () => { onExpandedChange(new Set([...expanded, t.id])); setQuick(t.id); } }
                           : null,
+                        ...(menuItems?.(t) || []),
                         canDelete(t) ? { label: tr("Видалити завдання"), icon: "trash", danger: true, onSelect: () => onDelete(t) } : null,
                       ]}
                     />
@@ -259,6 +278,7 @@ export default function TaskTreeTable({
                       <div className="task-tree-title" style={{ "--depth": t.depth + 1 }}>
                         <QuickCreateInput
                           parentId={t.id}
+                          extraArgs={quickCreateArgs}
                           run={run}
                           busy={busy}
                           onCancel={() => setQuick(null)}

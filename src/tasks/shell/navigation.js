@@ -1,32 +1,38 @@
-// Primary sections of the Work module. РБ-041 (Stage 3): the sidebar is «Створити завдання» (button), «Завдання»,
-// «Періодичні завдання», «Процеси»; the trash stays in the account menu (РБ-036, owner decision 2026-12-10). The former
-// «Робота» and «Планування» pages are retired: their routes resolve to «Завдання»; WorkScreen / PlanningScreen, their
-// RPCs and data stay in the code base (dependency report: docs/implementation/stage3-audit.md §4). Reports and Schedule
-// stay hidden (У-006).
+// Primary sections of the Work module. Stage 4 РБ-048 / У-042 (changes РБ-041 / У-035): the sidebar is «Створити
+// завдання» (button), «Активний спринт», «Планування завдань» (the former «Завдання»), «Періодичні завдання», «Процеси».
+// «Кошик» stays in the account menu only (owner decision 2026-12-10, confirmed for Stage 4 on 2026-12-16). The start page
+// is «Активний спринт» (У-053).
+// «Історія спринтів» is a view reached from the planning page (and ?view=sprint_history), not a sidebar item.
+// Old addresses keep working: ?view=tasks is «Планування завдань»; the retired «Планування» page resolves there too,
+// the retired «Робота» page to «Активний спринт». Reports and Schedule stay hidden (У-006).
 export const sections = [
-  { id: "tasks", label: "Завдання", icon: "tasks" },
+  { id: "active_sprint", label: "Активний спринт", icon: "flag" },
+  { id: "tasks", label: "Планування завдань", icon: "tasks" },
   // РБ-023: recurring templates live in their own section next to Processes and Tasks.
   { id: "recurring", label: "Періодичні завдання", icon: "repeat" },
   { id: "processes", label: "Процеси", icon: "processes", capability: "processes.read" },
 ];
-export const HOME = "tasks";
-// Screens that are no longer reachable from navigation or by URL (they resolve to «Завдання»).
-export const retiredScreens = ["work", "planning"];
-export const disabledScreens = ["reports", "schedule", ...retiredScreens];
+export const HOME = "active_sprint";
+// retired screens and where their old links lead now
+export const screenAliases = { planning: "tasks", work: "active_sprint" };
+export const retiredScreens = Object.keys(screenAliases);
+export const disabledScreens = ["reports", "schedule"];
 export const canOpenAdminPanel = (capabilities) =>
   capabilities.includes("tasks.admin") || capabilities.includes("employees.manage");
 export const availableSections = (capabilities) =>
   sections.filter((s) => !s.capability || capabilities.includes(s.capability));
 export function resolveScreen(screen, capabilities) {
+  if (screenAliases[screen]) return screenAliases[screen];
   if (disabledScreens.includes(screen)) return HOME;
   // РБ-028: the admin panel is the one employee-creation workflow; managers (employees.manage without tasks.admin) see
   // only «Додати працівника» there (server: production roles in the own location only).
   if (screen === "settings") return canOpenAdminPanel(capabilities) ? "settings" : HOME;
   if (screen === "trash") return "trash";
+  if (screen === "sprint_history") return "sprint_history";
   return availableSections(capabilities).some((s) => s.id === screen) ? screen : HOME;
 }
-// `?view=<screen>` keeps the open section in the address (bookmarks, reloads, the standalone Work entry). Unknown and
-// retired values (e.g. ?view=work, ?view=planning, ?view=orders) are read as «Завдання».
+// `?view=<screen>` keeps the open section in the address (bookmarks, reloads, the standalone Work entry). Unknown
+// values (e.g. ?view=orders) are read as the start page; retired ones as their successor.
 export function viewFromSearch(search) {
   const raw = new URLSearchParams(search || "").get("view");
   return raw && /^[a-z_]{1,32}$/.test(raw) ? raw : null;

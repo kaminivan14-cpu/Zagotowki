@@ -1,5 +1,5 @@
 export const canDeleteOrders = (employee, capabilities) =>
-  ["administrator", "manager"].includes(employee.role) &&
+  ["owner", "administrator", "manager"].includes(employee.role) &&
   capabilities.includes("orders.delete");
 export const deleteLabels = {
   pl: {
