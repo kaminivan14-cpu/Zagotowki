@@ -27,8 +27,8 @@ test('РБ-021 replies: shown under the parent comment; «Відповісти»
  await expect(d.locator('.task-comment-reply-form')).toContainText('Відповідь для Іван')
  await d.getByRole('textbox', { name: 'Текст відповіді' }).fill('Підтверджую')
  await d.getByRole('button', { name: 'Надіслати відповідь', exact: true }).click()
- await expect.poll(() => commands().find(c => c.p_action === 'comment')?.p_args).toEqual({ task_id: 5, version: 3, text: 'Підтверджую', reply_to: 1 })
- await expect(d.getByLabel('Додати коментар')).toHaveValue('')
+ await expect.poll(() => commands().find(c => c.p_action === 'comment')?.p_args).toEqual({ task_id: 5, version: 3, text: 'Підтверджую', format: 'markdown', reply_to: 1 }) // Stage 5 (РБ-065): rich text
+ await expect(d.getByRole('textbox', { name: 'Додати коментар' })).toHaveText('') // Stage 5: the rich editor has text, not a value
  // replying to a reply addresses that reply; the server attaches it to the same thread
  await d.getByRole('button', { name: 'Відповісти: Олена' }).click()
  await d.getByRole('textbox', { name: 'Текст відповіді' }).fill('Дякую')
@@ -102,7 +102,7 @@ test.skip('РБ-021 «Робота»: an assignee without edit rights replies to
  await box.getByRole('button', { name: 'Відповісти: Іван' }).last().click()
  await box.getByRole('textbox', { name: 'Текст відповіді' }).fill('Зрозуміло')
  await box.getByRole('button', { name: 'Надіслати відповідь', exact: true }).click()
- await expect.poll(() => commands().find(c => c.p_action === 'comment')?.p_args).toEqual({ task_id: 5, version: 3, text: 'Зрозуміло', reply_to: 3 })
+ await expect.poll(() => commands().find(c => c.p_action === 'comment')?.p_args).toEqual({ task_id: 5, version: 3, text: 'Зрозуміло', format: 'markdown', reply_to: 3 })
  await box.getByRole('button', { name: 'Відповісти: Олена' }).click()
  await box.getByRole('textbox', { name: 'Текст відповіді' }).fill('Доповнюю')
  await box.getByRole('button', { name: 'Надіслати відповідь', exact: true }).click()

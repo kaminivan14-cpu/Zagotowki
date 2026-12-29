@@ -12,7 +12,7 @@ import { SORTS } from "./sprintConfig";
 // right when space runs out), then the list controls — sort, «Показати закриті» (Активний спринт) — and `children` on
 // the right (Планування: «Вид»). The same place on the list, the board and the history.
 // The РБ-033 filter panel and its chips follow. The people row and «Виконавець» edit the same `query.assignees`.
-export default function SprintToolbar({ page, me, counts, typeCounts, people, assignees, categories, departments, showTabs = true, showTypes = true, showSort = true, showClosedToggle = false, children }) {
+export default function SprintToolbar({ page, me, counts, typeCounts, people, assignees, categories, departments, participants = [], tags = [], showTabs = true, showTypes = true, showSort = true, showClosedToggle = false, children }) {
   const { query, set, setQuery, reset, tab, setTab, types, setTypes, showClosed, setShowClosed, filtersOpen, descending } = page;
   return (
     <>
@@ -70,8 +70,27 @@ export default function SprintToolbar({ page, me, counts, typeCounts, people, as
           {children && <div className="sprint-toolbar-extra">{children}</div>}
         </div>
       </div>
-      {filtersOpen && <TaskFilters query={query} set={set} assignees={assignees} categories={categories} departments={departments} onReset={reset} />}
-      <FilterChips query={query} assignees={assignees} categories={categories} departments={departments} onClear={(key) => set(key, emptyFilterValue(key))} onClearAll={reset} />
+      {/* РБ-076: «Фільтри змінено» when the view differs from the standard one; one click back to the defaults of this page */}
+      {(page.changed || page.viewChanged || page.saveStatus === "error") && (
+        <div className="sprint-view-state" role="status">
+          {page.changed && <span className="tk-chip sprint-view-changed">{tr("Фільтри змінено")}</span>}
+          {page.saveStatus === "error" && (
+            <span className="tk-inline-error sprint-view-unsaved">
+              {tr("Вигляд не збережено.")}{" "}
+              <TasksButton size="sm" variant="link" onClick={() => page.retrySave?.()}>
+                {tr("Повторити")}
+              </TasksButton>
+            </span>
+          )}
+          {page.resetAll && (page.changed || page.viewChanged) && (
+            <TasksButton size="sm" variant="link" onClick={() => void page.resetAll()}>
+              {tr("Скинути до стандартних")}
+            </TasksButton>
+          )}
+        </div>
+      )}
+      {filtersOpen && <TaskFilters query={query} set={set} assignees={assignees} categories={categories} departments={departments} participants={participants} tags={tags} onReset={reset} />}
+      <FilterChips query={query} assignees={assignees} categories={categories} departments={departments} participants={participants} tags={tags} onClear={(key) => (key === "tags" ? setQuery((q) => ({ ...q, tags: [], tags_all: false })) : set(key, emptyFilterValue(key)))} onClearAll={reset} />
     </>
   );
 }

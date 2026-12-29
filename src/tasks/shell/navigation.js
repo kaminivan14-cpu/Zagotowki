@@ -11,6 +11,8 @@ export const sections = [
   // РБ-023: recurring templates live in their own section next to Processes and Tasks.
   { id: "recurring", label: "Періодичні завдання", icon: "repeat" },
   { id: "processes", label: "Процеси", icon: "processes", capability: "processes.read" },
+  // Stage 5 (РБ-079 / П-33): «Команда» only for whom the server grants it (tasks_context.team_access: all / subordinates)
+  { id: "team", label: "Команда", icon: "users", team: true },
 ];
 export const HOME = "active_sprint";
 // retired screens and where their old links lead now
@@ -19,9 +21,9 @@ export const retiredScreens = Object.keys(screenAliases);
 export const disabledScreens = ["reports", "schedule"];
 export const canOpenAdminPanel = (capabilities) =>
   capabilities.includes("tasks.admin") || capabilities.includes("employees.manage");
-export const availableSections = (capabilities) =>
-  sections.filter((s) => !s.capability || capabilities.includes(s.capability));
-export function resolveScreen(screen, capabilities) {
+export const availableSections = (capabilities, { team = null } = {}) =>
+  sections.filter((s) => (!s.capability || capabilities.includes(s.capability)) && (!s.team || Boolean(team)));
+export function resolveScreen(screen, capabilities, opts = {}) {
   if (screenAliases[screen]) return screenAliases[screen];
   if (disabledScreens.includes(screen)) return HOME;
   // РБ-028: the admin panel is the one employee-creation workflow; managers (employees.manage without tasks.admin) see
@@ -29,7 +31,7 @@ export function resolveScreen(screen, capabilities) {
   if (screen === "settings") return canOpenAdminPanel(capabilities) ? "settings" : HOME;
   if (screen === "trash") return "trash";
   if (screen === "sprint_history") return "sprint_history";
-  return availableSections(capabilities).some((s) => s.id === screen) ? screen : HOME;
+  return availableSections(capabilities, opts).some((s) => s.id === screen) ? screen : HOME;
 }
 // `?view=<screen>` keeps the open section in the address (bookmarks, reloads, the standalone Work entry). Unknown
 // values (e.g. ?view=orders) are read as the start page; retired ones as their successor.
@@ -50,3 +52,6 @@ export function writeView(screen) {
   const next = searchWithView(search, screen);
   if (next !== search) window.history.replaceState(window.history.state, "", `${pathname}${next}${hash}`);
 }
+// РБ-082: an address that names a Work page (refresh / bookmark on the main entry) opens the Work module directly
+export const workViews = ["active_sprint", "tasks", "recurring", "processes", "team", "trash", "settings", "sprint_history", ...Object.keys(screenAliases)];
+export const isWorkView = (search) => workViews.includes(viewFromSearch(search));

@@ -31,6 +31,12 @@ const kinds = {
   PROGRESS_CHANGED: "змінив(ла) прогрес підзавдань",
   // Stage 3 (РБ-032): status steps without a dedicated kind (e.g. На перевірці, Беклог)
   TASK_STATUS_CHANGED: "змінив(ла) статус завдання",
+  // Stage 5 (РБ-062): «Вас додано учасником»
+  TASK_PARTICIPANT_ADDED: "додав(ла) вас учасником завдання",
+  // Stage 5 (РБ-081): reminders by the deadline (no actor: «Система»)
+  TASK_DEADLINE_TOMORROW: "нагадує: дедлайн завтра",
+  TASK_OVERDUE: "нагадує: завдання прострочене",
+  // РБ-077: tag changes never notify; listed for completeness of the activity texts
 };
 export function notificationText(n) {
   const actor = n.actor?.name || tr("Система"),

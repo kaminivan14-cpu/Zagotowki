@@ -20,12 +20,15 @@ test('real PostgreSQL: Plan 2 forward then complete reverse rollback restores th
  applyMigrations(before, { filter: f => f < '202611190001', skip: TEST_SHAPE })
  applyMigrations(after, { skip: TEST_SHAPE })
  assert.equal(after.value(`SELECT to_regclass('public."Recurring_templates"') IS NOT NULL`), 't')
- for (const f of stage4Rollbacks()) after.sql(null, { file: join('supabase/rollback/stage4', f) }) // Stage 4 first
+ for (const f of stage5Rollbacks()) after.sql(null, { file: join('supabase/rollback/stage5', f) }) // Stage 5 first
+ for (const f of stage4Rollbacks()) after.sql(null, { file: join('supabase/rollback/stage4', f) }) // then Stage 4
  for (const f of stage3Rollbacks()) after.sql(null, { file: join('supabase/rollback/stage3', f) }) // then Stage 3
  for (const f of [...plan2].reverse()) after.sql(null, { file: join('supabase/rollback/plan2', f) })
- // every rollback that archives data left its archive table; they are the only expected difference
+ // every rollback that archives data left its archive table; they are the only expected difference (202612240001: the role
+ // directory, the permission catalog and the department colours are always archived; 202612240008 / 202612240010: the role
+ // rows of the permissions they added — tags.create, team.view / team.view.all)
  const archives = after.value(`SELECT string_agg(relname,',' ORDER BY relname) FROM pg_class WHERE relnamespace='app_private'::regnamespace AND relname LIKE 'rollback\\_%' AND relkind='r'`).split(',')
- assert.deepEqual(archives.map(x => x.slice(9, 21)).filter((v, i, a) => a.indexOf(v) === i), ['202611190001', '202611190002', '202611190003', '202611190004', '202611190006', '202611190007'])
+ assert.deepEqual(archives.map(x => x.slice(9, 21)).filter((v, i, a) => a.indexOf(v) === i), ['202611190001', '202611190002', '202611190003', '202611190004', '202611190006', '202611190007', '202612240001', '202612240008', '202612240010'])
  after.sql(archives.map(x => `DROP TABLE app_private.${x};`).join(' '))
  const a = schemaDump(before), b = schemaDump(after)
  assert.equal(b.length > 100000, true)
@@ -74,4 +77,4 @@ test('real PostgreSQL: backup tool creates, checksums, restores and verifies; ta
 })
 function require_spawn() { return { spawn: (...a) => execSpawn(...a) } }
 import { spawn as execSpawn } from 'node:child_process'
-import { stage3Rollbacks, stage4Rollbacks } from './helpers/stage3.mjs'
+import { stage3Rollbacks, stage4Rollbacks, stage5Rollbacks } from './helpers/stage3.mjs'

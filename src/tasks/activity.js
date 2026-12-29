@@ -1,6 +1,7 @@
 import { tr } from "../i18n/runtime.js";
 import { priorities, statuses, urgencies } from "./labels.uk.js";
 import { instantLabel } from "./dateTime.js";
+import { formatMinutes, formatSeconds } from "./duration.js";
 // Field-level changes derived from the immutable before/after snapshots stored with every event.
 // Nothing here writes history; it only renders what the server recorded (РБ-013).
 const tracked = {
@@ -14,7 +15,7 @@ const tracked = {
   deadline_is_hard: { label: "Жорсткий дедлайн", format: (v) => (v ? tr("так") : tr("ні")) },
   planned_date: { label: "Запланована дата", format: (v) => (v ? v.split("-").reverse().join(".") : "—") },
   planned_start_at: { label: "Фіксований початок", time: true },
-  estimated_minutes: { label: "Орієнтовний час, хв" },
+  estimated_minutes: { label: "Орієнтовний час", format: (v) => (v == null ? "—" : formatMinutes(v)) },
   category_id: { label: "Категорія", category: true },
   parent_task_id: { label: "Батьківське завдання", format: (v) => (v ? `#${v}` : tr("корінь")) },
 };
@@ -60,4 +61,37 @@ export function groupByDay(events, zone) {
     else groups.push({ day, items: [e] });
   }
   return groups;
+}
+
+// Stage 5 activity lines that are not field diffs: departments / participants / planned date / time entries / copy
+const dmy = (d) => (d ? String(d).split("-").reverse().join(".") : "—");
+const list = (items) => (items?.length ? items.map((x) => x.name || `#${x.id}`).join(", ") : tr("немає"));
+const planned = (v) => (v?.date ? `${dmy(v.date)}${v.time ? ` ${String(v.time).slice(0, 5)}` : ""}` : tr("не заплановано"));
+export function stage5Details(e) {
+  const m = e.metadata || {};
+  switch (e.event_type) {
+    case "TASK_DEPARTMENTS_CHANGED":
+      return [{ label: tr("Відділи"), from: list(m.from), to: list(m.to) }];
+    // РБ-077
+    case "TASK_TAGS_CHANGED":
+      return [{ label: tr("Теги"), from: list(m.from), to: list(m.to) }];
+    case "TASK_PARTICIPANTS_CHANGED":
+      return [
+        ...(m.added?.length ? [{ label: tr("Додано учасників"), to: list(m.added) }] : []),
+        ...(m.removed?.length ? [{ label: tr("Прибрано учасників"), to: list(m.removed) }] : []),
+      ];
+    case "TASK_PLANNED_FOR_CHANGED":
+      return [{ label: tr("Заплановано на"), from: planned(m.from), to: planned(m.to) }];
+    case "TIME_ENTRY_ADDED":
+    case "TIME_ENTRY_DELETED":
+      return [{ label: tr("Запис часу"), to: `${formatSeconds(m.entry?.seconds)} · ${dmy(m.entry?.work_date)}${m.entry?.comment ? ` · ${m.entry.comment}` : ""}` }];
+    case "TIME_ENTRY_CHANGED":
+      return [{ label: tr("Запис часу"), from: `${formatSeconds(m.entry_before?.seconds)} · ${dmy(m.entry_before?.work_date)}`, to: `${formatSeconds(m.entry?.seconds)} · ${dmy(m.entry?.work_date)}` }];
+    case "TASK_TIMER_STOPPED":
+      return m.seconds ? [{ label: tr("Записано"), to: formatSeconds(m.seconds) }] : [];
+    case "TASK_CREATED":
+      return m.copied_from ? [{ label: tr("Створено як копію"), to: `#${m.copied_from}` }] : [];
+    default:
+      return [];
+  }
 }

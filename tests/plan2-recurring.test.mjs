@@ -7,8 +7,13 @@ import { completeTask } from './helpers/stage3.mjs'
 // Plan 2 Stage 3 (task2.md РБ-023 … РБ-025; У-012 … У-014, У-020; П-3, П-4) on the real migration chain in PGlite.
 // "Today" is pinned per test by replacing app_private.task_today() in this disposable database only.
 const extra = `INSERT INTO public."Employee_reporting_lines"(employee_id,manager_employee_id,effective_from) VALUES(2,4,${FIXTURE_FROM});`
+// Stage 5 (РБ-080 / У-063) generates up to the end of the sprint horizon (current + 3 sprints); the sprints of this
+// disposable database come from the real clock, so these Plan 2 scenarios pin the horizon to its former minimum (one
+// month from "today") to stay deterministic. The occurrence rules themselves are the production code; the sprint
+// horizon is covered by tests/stage5-batch2-server.test.mjs.
 async function rdb() {
  const h = await workDatabase(extra)
+ await h.db.exec(`RESET ROLE; CREATE OR REPLACE FUNCTION app_private.rt_horizon() RETURNS date LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT (app_private.task_today()+interval '1 month')::date $$;`)
  h.today = async d => { await h.db.exec(`RESET ROLE; CREATE OR REPLACE FUNCTION app_private.task_today() RETURNS date LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT '${d}'::date $$;`) }
  h.instances = async (template, { all = false } = {}) => { await h.db.exec('RESET ROLE'); return (await h.db.query(`SELECT id,title,status,recurring_occurrence::text d,deadline_at,deleted_at,assigned_to_employee_id a,parent_task_id,recurring_edited,source_metadata FROM public."Tasks" WHERE recurring_template_id=$1 ${all ? '' : 'AND deleted_at IS NULL'} ORDER BY recurring_occurrence`, [template])).rows }
  h.generate = async () => { await h.db.exec('RESET ROLE; SET ROLE service_role'); try { return (await h.db.query('SELECT public.tasks_maintenance_recurring_generate(1000) v')).rows[0].v } finally { await h.db.exec('RESET ROLE') } }
@@ -40,20 +45,19 @@ test('example 1 «Daily із керівником»: Mon–Fri 11:00 — every w
  await h.today('2026-11-24'); assert.equal((await h.generate()).created, 1); assert.equal((await h.instances(tpl.id)).at(-1).d, '2026-12-24')
 })
 
-test('example 2 «Місячна перевірка звіту продаж»: first Monday — one incomplete instance; the next only after completion and within a month (П-3)', async t => {
+test('example 2 «Місячна перевірка звіту продаж»: first Monday — every occurrence in the horizon, an open overdue one no longer holds the next back (П-31, changes П-3)', async t => {
  const h = await rdb(); t.after(() => h.db.close()); await h.today('2026-11-23'); await h.as(2)
  const tpl = await h.cmd('recurring_create', { template: { title: 'Місячна перевірка звіту продаж', assigned_to_employee_id: 2, recurrence: rule({ frequency: 'monthly', monthly_mode: 'weekday', week_of_month: 1, weekday: 1, starts_on: '2026-01-01' }) } })
  let got = await h.instances(tpl.id); assert.deepEqual(got.map(x => x.d), ['2026-12-07'])
- // overdue and still open: nothing new, it stays visible as overdue
- await h.today('2027-01-10'); assert.equal((await h.generate()).created, 0)
+ // overdue and still open: the next occurrence in the horizon is created anyway (П-31); the open one stays visible
+ await h.today('2027-01-10'); assert.equal((await h.generate()).created, 1)
+ got = await h.instances(tpl.id); assert.deepEqual(got.map(x => [x.d, x.status]), [['2026-12-07', 'todo'], ['2027-02-01', 'todo']])
  await h.as(2); assert.ok((await h.list({ view: 'my', show_closed: false })).items.some(x => x.id === got[0].id), 'the open instance stays in the list')
- // completing it creates the next due one immediately (first Monday of February is within a month of 2027-01-10)
+ // completing instances creates nothing beyond the horizon; repeated runs add nothing
  await completeTask(h.cmd, got[0].id, (await h.fresh(got[0].id)).version)
- got = await h.instances(tpl.id); assert.deepEqual(got.map(x => [x.d, x.status]), [['2026-12-07', 'completed'], ['2027-02-01', 'todo']])
- // completed early, the following one (1 March) is more than a month away: only the Recurring section shows it
  await h.as(2); await completeTask(h.cmd, got[1].id, (await h.fresh(got[1].id)).version)
- assert.equal((await h.instances(tpl.id)).length, 2)
- assert.equal((await h.rlist()).items.find(x => x.id === tpl.id).next_occurrence, '2027-03-01')
+ assert.equal((await h.generate()).created, 0); assert.equal((await h.instances(tpl.id)).length, 2)
+ assert.equal((await h.rlist()).items.find(x => x.id === tpl.id).next_occurrence, '2027-02-01', 'the next occurrence from today')
  await h.today('2027-02-01'); assert.equal((await h.generate()).created, 1); assert.equal((await h.instances(tpl.id)).at(-1).d, '2027-03-01')
 })
 

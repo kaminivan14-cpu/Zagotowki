@@ -30,28 +30,33 @@ import TaskDetailsDialog from "./components/TaskDetailsDialog";
 import CriticalTaskDialog from "./components/CriticalTaskDialog";
 import WorkHeader from "./shell/WorkHeader";
 import WorkSidebar from "./shell/WorkSidebar";
-import { resolveScreen, viewFromSearch, writeView, HOME } from "./shell/navigation";
-import { taskIdFromSearch, writeTaskLink } from "./taskLink";
+import { resolveScreen, HOME } from "./shell/navigation";
+import { readLocation, initEntry, push, replace, entryIndex, enteredInApp, saveScroll } from "./shell/history";
+import { useViewPrefsStore, ViewPrefsProvider } from "./viewPrefs";
+import TeamScreen from "./screens/TeamScreen";
+import NotificationToasts from "./notifications/NotificationToasts";
+import NotificationSettings from "./notifications/NotificationSettings";
 import { clearSessionListState } from "./taskFilters";
 import { supabase } from "../supabase";
 import TasksSelectEnhancer from "./components/ui/TasksSelectEnhancer";
 import TasksButton from "./components/ui/TasksButton";
 import TasksStateMessage from "./components/ui/TasksStateMessage";
 import TrashToast from "./components/TrashToast";
+import TasksConfirmationDialog from "./components/ui/TasksConfirmationDialog";
+import { TimerProvider } from "./timerState";
+import { hasDrafts, discardDrafts, useUnloadGuard } from "./drafts";
+import { setRoleDirectory } from "./admin/roleRegistry";
 import "./tasks.css";
 // shared list / tree / trash table styles (formerly loaded only with the «Завдання» list screen, retired by Stage 4)
 import "./screens/task-list.css";
 // TODO: The shared primitives stylesheet is no longer loaded by Tasks; the Tasks UI library owns its styles.
 // import "../ui/ui.css";
 import "./components/ui/tasks-ui.css";
+import "./components/stage5.css";
 import "./shell/shell.css";
 export default function TasksApp({ employee, onSignOut: signOutApp, onModules }) {
   useLocale();
   // РБ-017: «Показати закриті» resets on the next login, whichever way this session ends.
-  const onSignOut = useCallback(() => {
-    clearSessionListState();
-    signOutApp?.();
-  }, [signOutApp]);
   useEffect(() => {
     const sub = supabase?.auth?.onAuthStateChange?.((event) => {
       if (event === "SIGNED_OUT") clearSessionListState();
@@ -68,19 +73,17 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
     [unreadStale, setUnreadStale] = useState(false),
     // РБ-048 / У-053: «Активний спринт» is the landing section; `?view=` reopens another one (?view=tasks = «Планування
     // завдань»; retired / unknown views → their successor / the start page)
-    [screen, setScreen] = useState(() =>
-      typeof window === "undefined" ? HOME : viewFromSearch(window.location.search) || HOME,
-    ),
+    // РБ-082: the address is the source of truth for the page and the open task (Back / Forward, F5, links)
+    [screen, setScreen] = useState(() => readLocation().screen || HOME),
+    // «Команда» → «Планування завдань» of one person (РБ-079): one-shot parameters of the address
+    [drill, setDrill] = useState(() => readLocation().drill),
     [creating, setCreating] = useState(false),
     // РБ-023 / РБ-027: the open recurring template and a process draft handed over from the create dialog
     [recurringOpen, setRecurringOpen] = useState(null),
     [processDraft, setProcessDraft] = useState(null),
     // A `?task=<id>` link opens that task directly; tasks_details still enforces read access.
     [detail, setDetail] = useState(() => {
-      const id =
-        typeof window === "undefined"
-          ? null
-          : taskIdFromSearch(window.location.search);
+      const id = readLocation().task;
       return id ? { id, title: `#${id}`, deepLink: true } : null;
     }),
     [busy, setBusy] = useState(false),
@@ -89,8 +92,23 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
     [retryable, setRetryable] = useState(false),
     // РБ-036: «Завдання переміщено в кошик» with «Скасувати» / «Відкрити кошик»
     [trashNotice, setTrashNotice] = useState(null),
-    [revision, setRevision] = useState(0);
+    [revision, setRevision] = useState(0),
+    // Stage 5: the person's open timer (РБ-069) and a navigation that waits for «Закрити без збереження?» (РБ-068)
+    [timer, setTimer] = useState({ timer: null, received: 0 }),
+    [leaving, setLeaving] = useState(null),
+    // РБ-081: the personal notification modes (account menu → «Сповіщення»)
+    [notificationSettings, setNotificationSettings] = useState(false);
   const [textSettings, setTextSettings] = useState(false);
+  // РБ-076: the personal list preferences, loaded before the list pages render
+  const prefsStore = useViewPrefsStore(employee.id);
+  // QA fix D2: list preferences still waiting for the server are confirmed before the session ends (≤ 2.5 s)
+  const prefsIdle = prefsStore.whenIdle;
+  const onSignOut = useCallback(async () => {
+    clearSessionListState();
+    await prefsIdle(2500);
+    signOutApp?.();
+  }, [signOutApp, prefsIdle]);
+  useUnloadGuard();
   const worktime = useWorktime();
   const pending = useRef(false),
     alive = useRef(true),
@@ -106,18 +124,52 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
       document.body.classList.remove("work-module-active");
     };
   }, []);
+  // РБ-082: Back / Forward. The entry index tells the direction; with unsaved text (РБ-068) the step is undone at once and
+  // «Є незбережені зміни…» decides: «Залишитися» stays exactly where the person was, «Закрити» repeats the step once.
+  const index = useRef(entryIndex()),
+    skipGuard = useRef(false),
+    reverting = useRef(false);
   useEffect(() => {
-    writeTaskLink(detail?.id ?? null);
-  }, [detail?.id]);
-  // the open section is mirrored in `?view=` (retired / unknown views are rewritten to the section actually shown)
-  const capabilityList = context?.capabilities;
+    initEntry();
+    index.current = entryIndex();
+    const onPop = () => {
+      const target = entryIndex(),
+        delta = target - index.current;
+      if (reverting.current) {
+        reverting.current = false;
+        return;
+      }
+      if (!skipGuard.current && hasDrafts() && delta !== 0) {
+        reverting.current = true;
+        window.history.go(-delta);
+        setLeaving(() => () => {
+          skipGuard.current = true;
+          window.history.go(delta);
+        });
+        return;
+      }
+      skipGuard.current = false;
+      index.current = target;
+      const loc = readLocation();
+      setScreen(loc.screen || HOME);
+      setDrill(loc.drill);
+      setDetail(loc.task ? (d) => (d?.id === loc.task ? d : { id: loc.task, title: `#${loc.task}` }) : null);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // a retired / unknown / not allowed `?view=` is rewritten to the section actually shown (no new history step)
+  const capabilityList = context?.capabilities,
+    teamAccess = context?.team_access || null;
   useEffect(() => {
-    if (capabilityList) writeView(resolveScreen(screen, capabilityList));
-  }, [screen, capabilityList]);
+    if (!capabilityList) return;
+    const shown = resolveScreen(screen, capabilityList, { team: teamAccess });
+    if (shown !== (readLocation().screen || HOME)) replace({ screen: shown, task: readLocation().task, drill: readLocation().drill });
+  }, [screen, capabilityList, teamAccess]);
   const refresh = useCallback(async () => {
     const id = ++generation.current;
     try {
-      const [c, p, w, n] = await Promise.all([
+      const [c, p, w, n, tm] = await Promise.all([
         read("tasks_context"),
         read("tasks_assignable_people"),
         read("tasks_execution_state"),
@@ -129,13 +181,17 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
           // Any other failure keeps the last known count instead of silently showing zero.
           return null;
         }),
+        // РБ-069: a server without Stage 5 has no timer read (the card keeps its own Start / Stop)
+        read("tasks_timer_current").catch(() => undefined),
       ]);
       if (alive.current && generation.current === id) {
+        setRoleDirectory(c?.roles);
         setContext(c);
         setPeople(p);
         setState(w);
         setUnreadStale(n === null);
         if (n !== null) setUnread(Number(n) || 0);
+        if (tm !== undefined) setTimer({ timer: tm || null, received: Date.now() });
       }
     } catch (e) {
       if (alive.current && generation.current === id) {
@@ -159,14 +215,27 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
   }, [refresh]);
   // `opts.onError`: the caller shows the failure itself, next to the action (РБ-031: once, near the action); without it the
   // module-level message is used.
-  const run = async (action, args, opts = {}) => {
-    if (pending.current) return null;
+  // Commands run one after another (the card saves fields while another one is still answering, РБ-058): a new command
+  // waits for the previous one instead of being dropped; the same command with the same arguments while it is pending
+  // (a double click) is not sent twice.
+  const queue = useRef(Promise.resolve()),
+    inFlight = useRef(new Map());
+  const run = (action, args, opts = {}) => {
+    const sig = JSON.stringify([action, args]);
+    if (inFlight.current.has(sig)) return inFlight.current.get(sig);
+    const next = queue.current.then(() => runNow(action, args, opts));
+    inFlight.current.set(sig, next);
+    queue.current = next.catch(() => null).finally(() => inFlight.current.delete(sig));
+    return next;
+  };
+  const runNow = async (action, args, opts = {}) => {
     pending.current = true;
     setBusy(true);
     setError("");
     try {
       const result = await mutate(employee.id, action, args);
-      if (alive.current) {
+      // РБ-074: a bulk action sends every task's own command quietly and reloads once at the end (reload())
+      if (alive.current && !opts.quiet) {
         await refresh();
         setRevision((n) => n + 1);
       }
@@ -219,7 +288,44 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
       </div>
     );
   const capabilities = context.capabilities || [];
-  const current = resolveScreen(screen, capabilities);
+  const current = resolveScreen(screen, capabilities, { team: teamAccess });
+  // РБ-068: leaving the page (another section, «Модулі», sign-out) with an unsaved text asks first
+  const guarded = (fn) => (...a) => (hasDrafts() ? setLeaving(() => () => fn(...a)) : fn(...a));
+  // РБ-082: a page is a step of the browser history (its scroll position stays with the entry being left)
+  const go = (next, nextDrill = null) => {
+    saveScroll();
+    push({ screen: next, task: null, drill: nextDrill });
+    index.current = entryIndex();
+    setScreen(next);
+    setDrill(nextDrill);
+    setDetail(null);
+    window.scrollTo?.(0, 0);
+  };
+  function navigate(next, nextDrill) {
+    if (hasDrafts()) setLeaving(() => () => go(next, nextDrill || null));
+    else go(next, nextDrill || null);
+  }
+  // every way of opening a task (lists, subtasks of a card, timer, notifications, «Команда», links) is one step
+  const openTask = (task) => {
+    if (!task) return closeTask();
+    push({ screen: current, task: task.id, drill });
+    index.current = entryIndex();
+    setDetail(task);
+  };
+  // × of the card: Back when the card was opened inside the module, otherwise (a direct link) the list of the same page
+  function closeTask() {
+    if (enteredInApp() && readLocation().task) {
+      skipGuard.current = true;
+      window.history.back();
+      return;
+    }
+    replace({ screen: current, task: null, drill });
+    setDetail(null);
+  }
+  const reload = async () => {
+    await refresh();
+    setRevision((n) => n + 1);
+  };
   // РБ-027: «Створити» preselects the type of the section it was pressed in.
   const createHere = () =>
     setCreating({ type: current === "recurring" ? "recurring" : current === "processes" ? "process" : "ordinary" });
@@ -227,23 +333,27 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
   const canCreate =
     capabilities.includes("tasks.create.self") ||
     capabilities.includes("tasks.assign");
-  const onDeleted = (result) =>
-    result?.deletion_id && setTrashNotice({ id: result.deletion_id, title: result.title, key: Date.now() });
-  const props = { context, run, busy, onDetails: setDetail, revision, people, onDeleted };
+  function onDeleted(result) {
+    // a new key per deletion (the toast restarts its timer); counted in the updater, never during render
+    if (result?.deletion_id) setTrashNotice((old) => ({ id: result.deletion_id, title: result.title, key: (Number(old?.key) || 0) + 1 }));
+  }
+  const props = { context, run, busy, onDetails: openTask, revision, people, onDeleted, reload };
   // a dialog shows the module message itself: the page never repeats it underneath (РБ-031)
   const dialogOpen = Boolean(detail || creating);
   // Back to modules never depends on browser history and drops the task link so the next visit starts clean.
   const toModules = onModules
-    ? () => {
-        writeTaskLink(null);
+    ? guarded(() => {
+        replace({ screen: current, task: null });
         onModules();
-      }
+      })
     : undefined;
   const critical =
     worktime?.current &&
     state?.critical.find((t) => !t.acknowledged && t.ready);
   return (
     <TaskFeedback.Provider value={{ error, retry, retryable, busy, clearError: () => setError("") }}>
+     <ViewPrefsProvider value={prefsStore}>
+     <TimerProvider value={timer}>
       <div
         className="app tasks-app work-shell"
         lang={getLocale()}
@@ -266,11 +376,12 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
           unread={unread}
           unreadStale={unreadStale}
           run={run}
-          onNavigate={setScreen}
+          onNavigate={navigate}
           onSettings={() => setTextSettings(true)}
+          onNotificationSettings={() => setNotificationSettings(true)}
           onModules={toModules}
-          onSignOut={onSignOut}
-          onOpenTask={setDetail}
+          onSignOut={guarded(onSignOut)}
+          onOpenTask={openTask}
           onCreate={createHere}
           canCreate={canCreate}
         />
@@ -279,7 +390,8 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
         <WorkSidebar
           screen={current}
           capabilities={capabilities}
-          onNavigate={setScreen}
+          teamAccess={teamAccess}
+          onNavigate={navigate}
           onCreate={createHere}
           canCreate={canCreate}
         />
@@ -321,20 +433,26 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
               )}
             </p>
           </div>
-          {current === "tasks" ? (
+          {prefsStore.status === "loading" && ["tasks", "active_sprint", "team"].includes(current) ? (
+            <TasksStateMessage kind="loading" />
+          ) : current === "tasks" ? (
             <SprintPlanningScreen
+              key={`planning:${drill?.assignee || ""}:${drill?.sprint || ""}`}
               {...props}
-              onNavigate={setScreen}
+              drill={drill}
+              onNavigate={navigate}
               onCreate={(initial) => setCreating(initial || true)}
             />
           ) : current === "active_sprint" ? (
             <ActiveSprintScreen
               {...props}
-              onNavigate={setScreen}
+              onNavigate={navigate}
               onCreate={(initial) => setCreating(initial || true)}
             />
+          ) : current === "team" ? (
+            <TeamScreen {...props} onDrill={(assignee, sprint) => navigate("tasks", { assignee, sprint })} />
           ) : current === "sprint_history" ? (
-            <SprintHistoryScreen {...props} onNavigate={setScreen} />
+            <SprintHistoryScreen {...props} onNavigate={navigate} />
           ) : current === "processes" ? (
             <ProcessesScreen
               {...props}
@@ -358,6 +476,9 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             <AdminScreen {...props} employee={employee} />
           )}
         </main>
+        {notificationSettings && <NotificationSettings onClose={() => setNotificationSettings(false)} />}
+        {/* РБ-081 «Звичайне»: new notifications pop up (Фонове / Вимкнено never do) */}
+        <NotificationToasts revision={unread} onOpenTask={openTask} />
         {textSettings && (
           <TextSettings
             employee={employee}
@@ -373,14 +494,14 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             initialSprint={creating.sprint}
             onTaskCreated={() => {
               // РБ-027: land in the object's section (Stage 4: both sprint pages are task sections)
-              if (!creating.planned_date && !sprintScreens.includes(current)) setScreen("tasks");
+              if (!creating.planned_date && !sprintScreens.includes(current)) go("tasks");
             }}
             onRecurringCreated={(template) => {
-              setScreen("recurring");
+              go("recurring");
               setRecurringOpen(template.id);
             }}
             onProcessDraft={(draft) => {
-              setScreen("processes");
+              go("processes");
               setProcessDraft(draft);
             }}
             context={context}
@@ -395,10 +516,9 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             key={detail.id}
             {...props}
             task={detail}
-            onClose={() => setDetail(null)}
+            onClose={closeTask}
             onOpenTemplate={(id) => {
-              setDetail(null);
-              setScreen("recurring");
+              go("recurring");
               setRecurringOpen(id);
             }}
           />
@@ -411,7 +531,7 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             busy={busy}
             onOpenTrash={() => {
               setTrashNotice(null);
-              setScreen("trash");
+              go("trash");
             }}
             onClose={() => setTrashNotice(null)}
           />
@@ -424,7 +544,24 @@ export default function TasksApp({ employee, onSignOut: signOutApp, onModules })
             busy={busy}
           />
         )}
+        {leaving && (
+          <TasksConfirmationDialog
+            title={tr("Є незбережені зміни. Закрити без збереження?")}
+            text={tr("Незбережений текст буде втрачено.")}
+            confirmLabel={tr("Закрити")}
+            cancelLabel={tr("Залишитися")}
+            onConfirm={() => {
+              const action = leaving;
+              setLeaving(null);
+              discardDrafts();
+              action();
+            }}
+            onCancel={() => setLeaving(null)}
+          />
+        )}
       </div>
+     </TimerProvider>
+     </ViewPrefsProvider>
     </TaskFeedback.Provider>
   );
 }

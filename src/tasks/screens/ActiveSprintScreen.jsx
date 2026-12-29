@@ -6,57 +6,59 @@ import TasksIcon from "../components/ui/TasksIcon";
 import TasksStateMessage from "../components/ui/TasksStateMessage";
 import TaskTreeTable from "../components/TaskTreeTable";
 import DeleteTaskDialog from "../components/DeleteTaskDialog";
+import DuplicateTaskDialog from "../components/DuplicateTaskDialog";
 import { ViewModeTitle, MoveTargetDialog, Segmented, SprintMeter } from "../components/SprintParts";
 import { SprintSection, SprintPager } from "../components/SprintSection";
 import { useTreeExpansion } from "../components/useSprintLayout";
-import { sprintTableProps } from "../components/sprintTableProps";
+import { sprintTableProps, participantsOf } from "../components/sprintTableProps";
 import { useSprintData } from "../components/useSprintData";
 import { useSprintMove } from "../components/useSprintMove";
 import { tasksCount } from "../components/sprintConfig";
 import SprintToolbar from "../components/SprintToolbar";
 import SprintBoard from "../components/SprintBoard";
 import { useSprintPage } from "../components/useSprintPage";
+import TasksPopover from "../components/ui/TasksPopover";
+import ColumnsMenu from "../components/ColumnsMenu";
+import SprintSummary from "../components/SprintSummary";
+import QuickTaskRow from "../components/QuickTaskRow";
+import BulkBar, { BulkResult } from "../components/BulkBar";
+import CopyLinkFeedback from "../components/CopyLinkFeedback";
+import { useCopyLink } from "../components/useCopyLink";
+import { useListEditing } from "../components/useListEditing";
+import { visibleColumns } from "../listColumns";
+import { useRestoreScroll } from "../shell/history";
 import {
   openSprints, rowFilter, visibleByTab, buildGroupRows, groupSummary, tabCounts, typeCounts, peopleCounts, sprintTitle, sprintShort,
-  sprintRange, sprintToneOf, daysLeftLabel, weekView, weekStart, addDays, weekBounds, dmy, readPref, writePref, prefKey, groupOf, quarterLabel, pageTree,
+  sprintRange, sprintToneOf, daysLeftLabel, weekView, weekStart, addDays, weekBounds, dmy, groupOf, quarterLabel, pageTree, listSummary,
 } from "../sprints";
 import "../components/sprints.css";
 // РБ-044 «Активний спринт» (the module's start page, РБ-048 / У-053: «Релевантні мені» + «Місяць»): only the current
 // sprint, as the same task table as the planning page (List) or a Kanban board (Board, У-041); Month / Week (РБ-051 /
 // У-044 / У-046) with week navigation forward to the last created sprint and back to the start of the active sprint.
 // List/Board and Month/Week are remembered for the user; Week always reopens at the current week.
-export default function ActiveSprintScreen({ context, revision, onDetails, onCreate, run, busy, onDeleted, onNavigate }) {
+export default function ActiveSprintScreen({ context, revision, onDetails, onCreate, run, busy, onDeleted, onNavigate, people, reload }) {
   useLocale();
   const me = context.employee_id,
     zone = context.settings.company_timezone;
   const page = useSprintPage("active", me, { defaultView: "relevant" });
   const { view, setView, query, types, showClosed, tab, filtersOpen, setFiltersOpen } = page;
-  const layoutKey = prefKey(me, "active:layout"),
-    periodKey = prefKey(me, "active:period");
-  const [layout, setLayoutState] = useState(() => (readPref(layoutKey, "list") === "board" ? "board" : "list")),
-    [period, setPeriodState] = useState(() => (readPref(periodKey, "month") === "week" ? "week" : "month")),
-    [week, setWeek] = useState(null),
+  // List / Board and Month / Week are saved for the person and page (РБ-076); Week always reopens at the current week
+  const { layout, period, compact } = page;
+  const [week, setWeek] = useState(null),
     [retry, setRetry] = useState(0),
     [selected, setSelected] = useState([]),
+    [bulkOutcome, setBulkOutcome] = useState(null),
     [deleting, setDeleting] = useState(null),
+    [duplicating, setDuplicating] = useState(null),
     [openNoDeadline, setOpenNoDeadline] = useState(() => new Set(["all"]));
-  // the table looks as on the planning page: «Вид» there (compact rows, «Відділ», «Категорія») applies here too
-  const [density] = useState(() => {
-    try {
-      return readPref(prefKey(me, "planning:density"), {}, globalThis.sessionStorage) || {};
-    } catch {
-      return {};
-    }
-  });
-  const setLayout = (v) => {
-    setLayoutState(v);
-    writePref(layoutKey, v);
-  };
+  const setLayout = (v) => page.setLayout(v);
   const setPeriod = (v) => {
-    setPeriodState(v);
-    writePref(periodKey, v);
+    page.setPeriod(v);
     if (v === "week") setWeek(null); // Week always starts at the current week (РБ-051)
   };
+  const columns = visibleColumns(page.columns);
+  const editing = useListEditing({ context, people, run, zone });
+  const link = useCopyLink();
   const { sprintData: sd, error, loading } = useSprintData({ revision, showClosed, retry });
   const move = useSprintMove({ run, sprints: sd?.sprints, today: sd?.today, zone, rowsById: sd?.byId });
   const canCreate = context.capabilities.includes("tasks.create.self") || context.capabilities.includes("tasks.assign");
@@ -98,8 +100,11 @@ export default function ActiveSprintScreen({ context, revision, onDetails, onCre
     }
     for (const g of [...groups, ...noDeadline])
       g.rows = buildGroupRows(g.shown, sd.byId, { showClosed, sort: query.sort, dir: query.dir, groupKey: g.sprintKey ?? g.key });
+    // РБ-078: the rows of the period after the filters (before the tab and paging); completion as in the sprint bar
+    const totals = listSummary([...groups, ...noDeadline].flatMap((g) => g.members));
+    totals.completion = summary;
     return {
-      current, groups, noDeadline, summary, bounds, week: w, thisWeek, withParent, tone: tones.get(current.id),
+      current, groups, noDeadline, summary, totals, bounds, week: w, thisWeek, withParent, tone: tones.get(current.id),
       sprintSummary: groupSummary(sd.scope.filter((r) => r.sprint_id === current.id).filter(pass)),
       counts: tabCounts(population, opts),
       types: typeCounts(population, { ...opts, ...tabOpts }),
@@ -108,6 +113,10 @@ export default function ActiveSprintScreen({ context, revision, onDetails, onCre
     };
   }, [sd, view, query, types, zone, showClosed, tab, period, week, layout]);
   const [expanded, setExpanded] = useTreeExpansion(model?.groups ? [...model.groups, ...model.noDeadline].flatMap((g) => g.rows.filter((r) => !r.match).map((r) => r.id)) : []);
+  // only tasks the list shows now stay selected (РБ-074)
+  const shownIds = new Set(model?.groups ? [...model.groups, ...model.noDeadline].flatMap((g) => g.rows.filter((r) => r.match !== false).map((r) => r.id)) : []);
+  const chosen = selected.filter((id) => shownIds.has(id));
+  useRestoreScroll(Boolean(model?.groups));
   const changeStatus = async (t, status, reason, opts) => {
     let failure = null;
     const ok = await run("status", { task_id: t.id, version: t.version, status, ...(reason ? { reason } : {}), ...(opts?.confirm ? { confirm: true } : {}) }, { onError: (e) => (failure = e) });
@@ -137,11 +146,16 @@ export default function ActiveSprintScreen({ context, revision, onDetails, onCre
           onSelectedChange={(ids) => setSelected((old) => [...new Set([...old.filter((id) => !paged.rows.some((r) => r.id === id)), ...ids.filter((id) => paged.rows.some((r) => r.id === id))])])}
           canCreate={canCreate}
           canDelete={canDelete}
-          compact={density.compact === true}
-          showDepartment={density.department === true}
+          compact={compact}
+          columns={columns}
+          sprintsById={sd.sprintsById}
+          inline={{ ...editing.inline, onSprint: (t) => move.choose([t.id]) }}
           onStatus={changeStatus}
-          {...sprintTableProps({ groupKey: g.sprintKey ?? g.key, sprint: g.sprint, sprintsById: sd.sprintsById, zone, onMoveMenu: (t) => move.choose([t.id]) })}
+          {...sprintTableProps({ groupKey: g.sprintKey ?? g.key, sprint: g.sprint, sprintsById: sd.sprintsById, zone, onMoveMenu: (t) => move.choose([t.id]), onDuplicate: canCreate ? (t) => setDuplicating(t) : null, onCopyLink: (t) => void link.copy(t) })}
         />
+        {canCreate && g.sprint?.state !== "closing" && (
+          <QuickTaskRow target={g.sprint.id} run={run} people={people} canAssign={context.capabilities.includes("tasks.assign")} zone={zone} label={sprintTitle(g.sprint)} />
+        )}
         <SprintPager paged={paged} onPage={(n) => setPage(g.key, n)} label={tr("Сторінки: {name}", { name: sprintTitle(g.sprint) })} />
       </>
     );
@@ -151,7 +165,7 @@ export default function ActiveSprintScreen({ context, revision, onDetails, onCre
   const crossMonth = period === "week" && model?.groups?.length > 1;
   const atStart = Boolean(model?.bounds) && model.week <= model.bounds.min;
   return (
-    <section className={`task-list-screen tk-list-screen sprint-page sprint-active-page ${density.compact === true ? "compact" : ""} ${density.category === true ? "show-category" : ""}`.trim()}>
+    <section className={`task-list-screen tk-list-screen sprint-page sprint-active-page show-category ${compact ? "compact" : ""}`.trim()}>
       <header className="tk-page-head sprint-page-head">
         <div className="tk-page-title">
           <ViewModeTitle page={tr("Активний спринт")} view={view} onView={setView} counts={model?.viewCounts} teamAvailable={sd?.team_available !== false} />
@@ -217,19 +231,66 @@ export default function ActiveSprintScreen({ context, revision, onDetails, onCre
           assignees={sd?.assignees || []}
           categories={context.category_history || context.categories || []}
           departments={sd?.departments || []}
+          participants={participantsOf(sd?.rows)}
+          tags={context.tag_directory || []}
           showSort={layout === "list"}
           showClosedToggle={layout === "list"}
-        />
-        {selected.length > 0 && layout === "list" && (
-          <div className="tk-bulkbar" role="region" aria-label={tr("Дії з вибраними завданнями")}>
-            <strong>{tr("Вибрано: {n}", { n: selected.length })}</strong>
-            <TasksButton size="sm" variant="ghost" icon="close" onClick={() => setSelected([])}>
-              {tr("Зняти вибір")}
+        >
+          {layout === "list" && (
+            <TasksPopover align="end" label={tr("Вид")} triggerClassName="tk-btn tk-btn-secondary tk-btn-icon sprint-view-button" trigger={<TasksIcon name="menu" size={16} />}>
+              <label className="tk-check">
+                <input type="checkbox" checked={compact} onChange={(e) => page.setCompact(e.target.checked)} />
+                {tr("Компактні рядки")}
+              </label>
+              <div className="tk-divider" />
+              <ColumnsMenu value={page.columns} onChange={page.setColumns} />
+            </TasksPopover>
+          )}
+        </SprintToolbar>
+        {chosen.length > 0 && layout === "list" && (
+          <BulkBar
+            rows={(sd?.rows || []).filter((t) => chosen.includes(t.id))}
+            byId={sd.byId}
+            run={run}
+            reload={reload}
+            people={people}
+            directory={editing.inline.directory}
+            departments={editing.inline.departments}
+            departmentDirectory={editing.inline.departmentDirectory}
+            tags={editing.inline.tags}
+            tagDirectory={editing.inline.tagDirectory}
+            canCreateTag={editing.inline.canCreateTag}
+            createTag={editing.inline.createTag}
+            zone={zone}
+            onMove={(ids) => move.choose(ids)}
+            onClear={() => setSelected([])}
+            onResult={setBulkOutcome}
+            canDuplicate={canCreate}
+          />
+        )}
+        <BulkResult result={bulkOutcome} onClose={() => setBulkOutcome(null)} />
+        {model?.totals && (
+          <SprintSummary
+            summary={model.totals}
+            open={page.summary}
+            onToggle={() => page.setSummary(!page.summary)}
+            onStatus={(st) => {
+              page.set("statuses", [st]);
+              if (["completed", "cancelled"].includes(st)) page.setShowClosed(true);
+              page.setTab("active");
+            }}
+            onOverdue={() => page.setTab("overdue")}
+            onUnassigned={() => page.set("assignees", ["none"])}
+            completionLabel={period === "week" ? tr("Виконання тижня") : tr("Виконання спринту")}
+          />
+        )}
+        {editing.message && (
+          <p role="alert" className="tk-inline-error sprint-inline-error">
+            {editing.message}
+            <TasksButton size="sm" variant="ghost" icon="close" iconOnly onClick={editing.clearMessage}>
+              {tr("Закрити повідомлення")}
             </TasksButton>
-            <TasksButton size="sm" icon="calendar" disabled={busy} onClick={() => move.choose(selected)}>
-              {tr("Перемістити вибрані…")}
-            </TasksButton>
-          </div>
+          </p>
         )}
         {error ? (
           <TasksStateMessage kind="error" title={tr("Не вдалося завантажити завдання")} text={error} onAction={() => setRetry((n) => n + 1)} />
@@ -305,7 +366,11 @@ export default function ActiveSprintScreen({ context, revision, onDetails, onCre
       </div>
       <MoveTargetDialog move={move} current={move.choosing?.ids.length === 1 ? groupOf(sd?.byId.get(move.choosing.ids[0]) || {}) : null} onPick={(ids, target) => { move.close(); void move.request(ids, target); }} />
       {move.dialog}
+      <CopyLinkFeedback state={link.state} onClose={link.clear} />
       {deleting && <DeleteTaskDialog task={deleting} run={run} busy={busy} onCancel={() => setDeleting(null)} onDone={(result) => { setDeleting(null); onDeleted?.(result); }} />}
+      {duplicating && (
+        <DuplicateTaskDialog task={duplicating} run={run} busy={busy} onClose={() => setDuplicating(null)} onDone={(copy) => { setDuplicating(null); onDetails?.({ id: copy.id, title: copy.title }); }} />
+      )}
     </section>
   );
 }

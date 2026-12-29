@@ -1,6 +1,6 @@
 {
  "project_ref": "meuzkduxttjcuiynsnaa",
- "reviewed": "2026-12-16",
+ "reviewed": "2026-12-28",
  "cli_version": "3.2.0",
  "rules": [
   "Never run `supabase db push` against this project: entries below are deliberately not applied or recorded under apply-time versions.",
@@ -9,36 +9,189 @@
   "New TEST migrations are applied one by one with a catalog-fingerprint gate, then classified here (scripts/migration-push-guard.mjs fails on unclassified entries)."
  ],
  "local_only": {
-  "202610070001": { "status": "excluded", "reason": "owner decision D-68: ends manager PIN login on TEST" },
-  "202610100001": { "status": "excluded", "reason": "production-only order ingest (D-68)" },
-  "202610100002": { "status": "excluded", "reason": "production-only order routing; needs 202610100001" },
-  "202610260002": { "status": "superseded-not-recorded", "reason": "only effect (tasks_list(jsonb) body + grant) superseded by 202611110001; TEST catalog identical with or without it; a re-run fails (function already exists) and changes nothing (D-74)" },
-  "202610280001": { "status": "applied", "remote": "20261121013106" },
-  "202611190001": { "status": "applied", "remote": "20261121013325" },
-  "202611190002": { "status": "applied", "remote": "20261121131518" },
-  "202611190003": { "status": "applied", "remote": "20261121131530" },
-  "202611190004": { "status": "applied", "remote": "20261121131535" },
-  "202611190005": { "status": "applied", "remote": "20261121131648" },
-  "202611190006": { "status": "applied", "remote": "20261121131545" },
-  "202611190007": { "status": "applied", "remote": "20261121131550" },
-  "202611190008": { "status": "applied", "remote": "20261121131652" },
-  "202611210001": { "status": "applied", "remote": "20261121182913" },
-  "202611210002": { "status": "applied", "remote": "20261121182925" },
-  "202611210003": { "status": "applied", "remote": "20261121205234" },
-  "202611280001": { "status": "applied", "remote": "20261128135519" },
-  "202611290001": { "status": "applied", "remote": "20261129152400" },
-  "202612100001": { "status": "applied", "remote": "20261210184005" },
-  "202612100002": { "status": "applied", "remote": "20261210184025" },
-  "202612100003": { "status": "applied", "remote": "20261210184039" },
-  "202612100004": { "status": "applied", "remote": "20261210184052" },
-  "202612100005": { "status": "applied", "remote": "20261210184116" },
-  "202612100006": { "status": "applied", "remote": "20261210200642" },
-  "202612100007": { "status": "applied", "remote": "20261210205511" },
-  "202612100008": { "status": "applied", "remote": "20261211055152" },
-  "202612100009": { "status": "applied", "remote": "20261211184848" },
-  "202612100010": { "status": "applied", "remote": "20261211192722" },
-  "202612160001": { "status": "applied", "remote": "20261216113727" },
-  "202612160002": { "status": "applied", "remote": "20261216113743" },
-  "202612160003": { "status": "applied", "remote": "20261216120951" }
+  "202610070001": {
+   "status": "excluded",
+   "reason": "owner decision D-68: ends manager PIN login on TEST"
+  },
+  "202610100001": {
+   "status": "excluded",
+   "reason": "production-only order ingest (D-68)"
+  },
+  "202610100002": {
+   "status": "excluded",
+   "reason": "production-only order routing; needs 202610100001"
+  },
+  "202610260002": {
+   "status": "superseded-not-recorded",
+   "reason": "only effect (tasks_list(jsonb) body + grant) superseded by 202611110001; TEST catalog identical with or without it; a re-run fails (function already exists) and changes nothing (D-74)"
+  },
+  "202610280001": {
+   "status": "applied",
+   "remote": "20261121013106"
+  },
+  "202611190001": {
+   "status": "applied",
+   "remote": "20261121013325"
+  },
+  "202611190002": {
+   "status": "applied",
+   "remote": "20261121131518"
+  },
+  "202611190003": {
+   "status": "applied",
+   "remote": "20261121131530"
+  },
+  "202611190004": {
+   "status": "applied",
+   "remote": "20261121131535"
+  },
+  "202611190005": {
+   "status": "applied",
+   "remote": "20261121131648"
+  },
+  "202611190006": {
+   "status": "applied",
+   "remote": "20261121131545"
+  },
+  "202611190007": {
+   "status": "applied",
+   "remote": "20261121131550"
+  },
+  "202611190008": {
+   "status": "applied",
+   "remote": "20261121131652"
+  },
+  "202611210001": {
+   "status": "applied",
+   "remote": "20261121182913"
+  },
+  "202611210002": {
+   "status": "applied",
+   "remote": "20261121182925"
+  },
+  "202611210003": {
+   "status": "applied",
+   "remote": "20261121205234"
+  },
+  "202611280001": {
+   "status": "applied",
+   "remote": "20261128135519"
+  },
+  "202611290001": {
+   "status": "applied",
+   "remote": "20261129152400"
+  },
+  "202612100001": {
+   "status": "applied",
+   "remote": "20261210184005"
+  },
+  "202612100002": {
+   "status": "applied",
+   "remote": "20261210184025"
+  },
+  "202612100003": {
+   "status": "applied",
+   "remote": "20261210184039"
+  },
+  "202612100004": {
+   "status": "applied",
+   "remote": "20261210184052"
+  },
+  "202612100005": {
+   "status": "applied",
+   "remote": "20261210184116"
+  },
+  "202612100006": {
+   "status": "applied",
+   "remote": "20261210200642"
+  },
+  "202612100007": {
+   "status": "applied",
+   "remote": "20261210205511"
+  },
+  "202612100008": {
+   "status": "applied",
+   "remote": "20261211055152"
+  },
+  "202612100009": {
+   "status": "applied",
+   "remote": "20261211184848"
+  },
+  "202612100010": {
+   "status": "applied",
+   "remote": "20261211192722"
+  },
+  "202612160001": {
+   "status": "applied",
+   "remote": "20261216113727"
+  },
+  "202612160002": {
+   "status": "applied",
+   "remote": "20261216113743"
+  },
+  "202612160003": {
+   "status": "applied",
+   "remote": "20261216120951"
+  },
+  "202612240001": {
+   "status": "applied",
+   "remote": "20261224123025"
+  },
+  "202612240002": {
+   "status": "applied",
+   "remote": "20261224123033"
+  },
+  "202612240003": {
+   "status": "applied",
+   "remote": "20261224123040"
+  },
+  "202612240004": {
+   "status": "applied",
+   "remote": "20261224123045"
+  },
+  "202612240005": {
+   "status": "applied",
+   "remote": "20261224124907"
+  },
+  "202612240006": {
+   "status": "applied",
+   "remote": "20261224125643"
+  },
+  "202612240007": {
+   "status": "applied",
+   "remote": "20261224140615"
+  },
+  "202612240008": {
+   "status": "applied",
+   "remote": "20261224140619"
+  },
+  "202612240009": {
+   "status": "applied",
+   "remote": "20261224140624"
+  },
+  "202612240010": {
+   "status": "applied",
+   "remote": "20261224140629"
+  },
+  "202612240011": {
+   "status": "applied",
+   "remote": "20261224140633"
+  },
+  "202612240012": {
+   "status": "applied",
+   "remote": "20261224141811"
+  },
+  "202612280001": {
+   "status": "applied",
+   "remote": "20261228182726"
+  },
+  "202612280002": {
+   "status": "applied",
+   "remote": "20261228182734"
+  },
+  "202612280003": {
+   "status": "applied",
+   "remote": "20261228220759"
+  }
  }
 }

@@ -1,10 +1,18 @@
-import test from 'node:test'
+import test, { afterEach } from 'node:test'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { auditDatabase } from './helpers/audit-db.mjs'
 import { catalog } from './helpers/catalog.mjs'
 import { workDatabase } from './helpers/work-db.mjs'
-import { STAGE3_FIRST, STAGE4_FIRST, stage3Rollbacks, rollbackSql, rollbackStage3, stage4Rollbacks, rollbackStage4, rollbackStage4Sql } from './helpers/stage3.mjs'
+import { STAGE3_FIRST, STAGE4_FIRST, STAGE5_FIRST, stage3Rollbacks, rollbackSql, rollbackStage3, stage4Rollbacks, rollbackStage4, rollbackStage4Sql, stage5Rollbacks, rollbackStage5, rollbackStage5Sql } from './helpers/stage3.mjs'
+
+// Memory (CI exit code 143): every test builds two full migration chains in PGlite (~450 MB each). A closed database is
+// released only when V8 collects it, which happens late, so one process held dozens of closed chains (peak ~3.4 GB);
+// with three test files in parallel the 16 GB CI runner ran out of memory. Collect after every test.
+const gc = (() => { try { v8.setFlagsFromString('--expose_gc'); return vm.runInNewContext('gc') } catch { return () => {} } })()
+afterEach(() => { gc(); gc() })
 
 // Every Plan 2 migration has a rollback (supabase/rollback/plan2/<id>_rollback.sql). Verified on disposable PGlite
 // copies of the full migration chain: (chain up to M) + rollback(M) must equal (chain before M), catalog-wide.
@@ -20,8 +28,12 @@ test('every Plan 2 migration has exactly one rollback file and vice versa', () =
 for (const file of rollbacks) {
  const id = file.slice(0, 12)
  test(`rollback ${id} restores the exact previous catalog`, async t => {
-  const before = await auditDatabase({ migrations: f => f < id }); t.after(() => before.close())
+  // the «before» chain is closed as soon as its catalog is read, so only one PGlite database is alive at a time (two
+  // full chains per test peaked at ~3.4 GB per process; with parallel test files the CI runner ran out of memory and
+  // the step was killed with exit code 143)
+  const before = await auditDatabase({ migrations: f => f < id })
   const expected = await catalog(before)
+  await before.close()
   // later Plan 2 migrations are rolled back first, newest first, exactly as the README prescribes
   const after = await auditDatabase(); t.after(() => after.close())
   await rollbackStage3(after) // Stage 3 sits on top of Plan 2: undone first
@@ -66,8 +78,12 @@ test('every Stage 3 migration has exactly one rollback file and vice versa', () 
 for (const file of stage3Rollbacks()) {
  const id = file.slice(0, 12)
  test(`Stage 3 rollback ${id} restores the exact previous catalog`, async t => {
-  const before = await auditDatabase({ migrations: f => f < id }); t.after(() => before.close())
+  // the «before» chain is closed as soon as its catalog is read, so only one PGlite database is alive at a time (two
+  // full chains per test peaked at ~3.4 GB per process; with parallel test files the CI runner ran out of memory and
+  // the step was killed with exit code 143)
+  const before = await auditDatabase({ migrations: f => f < id })
   const expected = await catalog(before)
+  await before.close()
   const after = await auditDatabase(); t.after(() => after.close())
   await rollbackStage4(after) // Stage 4 sits on top of Stage 3: undone first
   for (const r of stage3Rollbacks().filter(r => r.slice(0, 12) >= id)) await after.exec(rollbackSql(r))
@@ -79,15 +95,41 @@ for (const file of stage3Rollbacks()) {
 // Stage 4 (supabase/rollback/stage4): every migration has exactly one rollback; (chain up to M) + rollbacks newest first
 // down to M = (chain before M), catalog-wide.
 test('every Stage 4 migration has exactly one rollback file and vice versa', () => {
- assert.deepEqual(stage4Rollbacks().map(f => f.slice(0, 12)).sort(), migrations.filter(f => f >= STAGE4_FIRST).map(f => f.slice(0, 12)).sort())
+ assert.deepEqual(stage4Rollbacks().map(f => f.slice(0, 12)).sort(), migrations.filter(f => f >= STAGE4_FIRST && f < STAGE5_FIRST).map(f => f.slice(0, 12)).sort())
 })
 for (const file of stage4Rollbacks()) {
  const id = file.slice(0, 12)
  test(`Stage 4 rollback ${id} restores the exact previous catalog`, async t => {
-  const before = await auditDatabase({ migrations: f => f < id }); t.after(() => before.close())
+  // the «before» chain is closed as soon as its catalog is read, so only one PGlite database is alive at a time (two
+  // full chains per test peaked at ~3.4 GB per process; with parallel test files the CI runner ran out of memory and
+  // the step was killed with exit code 143)
+  const before = await auditDatabase({ migrations: f => f < id })
   const expected = await catalog(before)
+  await before.close()
   const after = await auditDatabase(); t.after(() => after.close())
+  await rollbackStage5(after) // Stage 5 sits on top of Stage 4: undone first
   for (const r of stage4Rollbacks().filter(r => r.slice(0, 12) >= id)) await after.exec(rollbackStage4Sql(r))
+  const actual = await catalog(after)
+  for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], `${id}: ${key} differs after rollback`)
+ })
+}
+
+// Stage 5 (supabase/rollback/stage5): every migration has exactly one rollback; (chain up to M) + rollbacks newest first
+// down to M = (chain before M), catalog-wide.
+test('every Stage 5 migration has exactly one rollback file and vice versa', () => {
+ assert.deepEqual(stage5Rollbacks().map(f => f.slice(0, 12)).sort(), migrations.filter(f => f >= STAGE5_FIRST).map(f => f.slice(0, 12)).sort())
+})
+for (const file of stage5Rollbacks()) {
+ const id = file.slice(0, 12)
+ test(`Stage 5 rollback ${id} restores the exact previous catalog`, async t => {
+  // the «before» chain is closed as soon as its catalog is read, so only one PGlite database is alive at a time (two
+  // full chains per test peaked at ~3.4 GB per process; with parallel test files the CI runner ran out of memory and
+  // the step was killed with exit code 143)
+  const before = await auditDatabase({ migrations: f => f < id })
+  const expected = await catalog(before)
+  await before.close()
+  const after = await auditDatabase(); t.after(() => after.close())
+  for (const r of stage5Rollbacks().filter(r => r.slice(0, 12) >= id)) await after.exec(rollbackStage5Sql(r))
   const actual = await catalog(after)
   for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], `${id}: ${key} differs after rollback`)
  })

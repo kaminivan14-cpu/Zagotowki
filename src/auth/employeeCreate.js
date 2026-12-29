@@ -1,5 +1,6 @@
 import { tr } from "../i18n/runtime.js";
 import { canAssignRole } from "./session.js";
+import { activeCustomRoles, isCustomRole } from "../tasks/admin/roleRegistry.js";
 // РБ-028: the one way to create an employee — the canonical admin_employee_save command (server: e-mail mandatory,
 // normalised, unique; legacy auth_save_employee creation is closed by migration 202611210001). Shared by the Work
 // admin panel (full form for tasks.admin, manager mode for employees.manage) through EmployeeCreateForm.
@@ -30,11 +31,12 @@ export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function creatableRoles(actor) {
   if (actor?.role === "manager") return [...PRODUCTION_ROLES];
   if (!["owner", "administrator"].includes(actor?.role)) return [];
-  return [...OFFICE_ROLES, ...PRODUCTION_ROLES].filter((role) =>
+  // РБ-055: active roles created in «Доступи» are offered too (task-type: no location)
+  return [...OFFICE_ROLES, ...activeCustomRoles(), ...PRODUCTION_ROLES].filter((role) =>
     canAssignRole(actor, role),
   );
 }
-export const roleNeedsLocation = (role) => !NO_LOCATION_ROLES.includes(role);
+export const roleNeedsLocation = (role) => !NO_LOCATION_ROLES.includes(role) && !isCustomRole(role);
 // A manager adds production employees to the own location only, without organisation-structure fields.
 export const isManagerMode = (actor) => actor?.role === "manager";
 

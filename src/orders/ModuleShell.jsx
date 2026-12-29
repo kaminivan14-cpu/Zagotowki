@@ -10,6 +10,7 @@ import "./orders.css";
 import WorktimeProvider from "../worktime/WorktimeProvider";
 import { useWorktime } from "../worktime/context";
 import { taskIdFromSearch } from "../tasks/taskLink.js";
+import { isWorkView } from "../tasks/shell/navigation.js";
 import { isWorkEntry, normalizeWorkPath } from "../workEntry.js";
 import WorktimePanel from "../worktime/WorktimePanel";
 const modules = [
@@ -64,9 +65,10 @@ export default function ModuleShell({ pracownik, onSignOut }) {
           normalizeWorkPath();
           setModule(available.some((m) => m.id === "tasks") ? "tasks" : null);
         } else if (available.length === 1) setModule(available[0].id);
-        // Task deep link (`?task=<id>`): open the Tasks module directly when the user may use it.
+        // Task deep link (`?task=<id>`) or a Work page address (`?view=…`, РБ-082: refresh / bookmark / link after the
+        // sign-in): open the Tasks module directly when the user may use it.
         else if (
-          taskIdFromSearch(window.location.search) &&
+          (taskIdFromSearch(window.location.search) || isWorkView(window.location.search)) &&
           available.some((m) => m.id === "tasks")
         )
           setModule("tasks");

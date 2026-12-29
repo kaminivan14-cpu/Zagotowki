@@ -9,9 +9,19 @@ import TasksStateMessage from "../components/ui/TasksStateMessage";
 import TasksConfirmationDialog from "../components/ui/TasksConfirmationDialog";
 import TaskTreeTable from "../components/TaskTreeTable";
 import DeleteTaskDialog from "../components/DeleteTaskDialog";
+import DuplicateTaskDialog from "../components/DuplicateTaskDialog";
 import { ViewModeTitle, MoveTargetDialog } from "../components/SprintParts";
 import { SprintSection, QuarterDivider, SprintPager } from "../components/SprintSection";
-import { useCollapsed, useSprintDrag, useTreeExpansion } from "../components/useSprintLayout";
+import { useSprintDrag, useTreeExpansion } from "../components/useSprintLayout";
+import ColumnsMenu from "../components/ColumnsMenu";
+import SprintSummary from "../components/SprintSummary";
+import QuickTaskRow from "../components/QuickTaskRow";
+import BulkBar, { BulkResult } from "../components/BulkBar";
+import CopyLinkFeedback from "../components/CopyLinkFeedback";
+import { useCopyLink } from "../components/useCopyLink";
+import { useListEditing } from "../components/useListEditing";
+import { visibleColumns } from "../listColumns";
+import { useRestoreScroll } from "../shell/history";
 import { sprintTableProps } from "../components/sprintTableProps";
 import { useSprintData } from "../components/useSprintData";
 import { useSprintMove } from "../components/useSprintMove";
@@ -22,26 +32,20 @@ import { SprintHistoryCard } from "./SprintHistoryScreen";
 import { historySummary, historyItems } from "../sprintHistory";
 import {
   openSprints, groupOf, rowFilter, visibleByTab, buildGroupRows, groupSummary, tabCounts, typeCounts, peopleCounts, sprintTitle,
-  quarterLabel, sprintRange, sprintToneOf, daysLeftLabel, readPref, writePref, prefKey, pageTree,
+  quarterLabel, sprintRange, sprintToneOf, daysLeftLabel, pageTree, listSummary,
 } from "../sprints";
-const session = () => {
-  try {
-    return globalThis.sessionStorage;
-  } catch {
-    return undefined;
-  }
-};
 import { isFiltered } from "../taskFilters";
 import { parentIds } from "../taskTree";
+import { participantsOf } from "../components/sprintTableProps";
 import "../components/sprints.css";
 // РБ-043 «Планування завдань» (the former «Завдання», РБ-048): active sprint on top, the future sprints in order (with the
 // deadline-driven months, П-25), quarter dividers, Backlog at the bottom on neutral grey; «До спринтів» (closed tasks
 // from before the sprints, РБ-049) with «Показати закриті»; the latest three completed sprints on request (П-20).
-export default function SprintPlanningScreen({ context, revision, onDetails, onCreate, run, busy, onDeleted, onNavigate }) {
+export default function SprintPlanningScreen({ context, revision, onDetails, onCreate, run, busy, onDeleted, onNavigate, people, reload, drill }) {
   useLocale();
   const me = context.employee_id,
     zone = context.settings.company_timezone;
-  const page = useSprintPage("planning", me, { defaultView: "my" });
+  const page = useSprintPage("planning", me, { defaultView: "my", drill });
   const { view, setView, query, types, showClosed, setShowClosed, tab, filtersOpen, setFiltersOpen } = page;
   const [retry, setRetry] = useState(0),
     [selectedIds, setSelected] = useState([]),
@@ -49,18 +53,16 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
     [bulkDeleting, setBulkDeleting] = useState(false),
     [bulkRunning, setBulkRunning] = useState(false),
     [bulkResult, setBulkResult] = useState(null),
-    // «Компактні рядки» / «Стовпець «Відділ»» / «Стовпець «Категорія»» are kept for the browser session, as on the
-    // former list; the category column is off by default (the mock-up's columns), the Active Sprint table follows them
-    [compact, setCompact] = useState(() => readPref(prefKey(me, "planning:density"), {}, session())?.compact === true),
-    [showDepartment, setShowDepartment] = useState(() => readPref(prefKey(me, "planning:density"), {}, session())?.department === true),
-    [showCategory, setShowCategory] = useState(() => readPref(prefKey(me, "planning:density"), {}, session())?.category === true),
+    [bulkOutcome, setBulkOutcome] = useState(null),
+    [duplicating, setDuplicating] = useState(null),
     [showCompleted, setShowCompleted] = useState(false),
     [history, setHistory] = useState(null);
-  useEffect(() => {
-    writePref(prefKey(me, "planning:density"), { compact, department: showDepartment, category: showCategory }, session());
-  }, [me, compact, showDepartment, showCategory]);
+  // РБ-071 / РБ-076: columns and compact rows of this page, saved for the person
+  const { compact, setCompact } = page;
+  const columns = visibleColumns(page.columns);
   const { sprintData: sd, error, loading } = useSprintData({ revision, showClosed, retry });
-  const collapsed = useCollapsed(me, "planning");
+  const editing = useListEditing({ context, people, run, zone });
+  const link = useCopyLink();
   const canCreate = context.capabilities.includes("tasks.create.self") || context.capabilities.includes("tasks.assign");
   const move = useSprintMove({ run, sprints: sd?.sprints, today: sd?.today, zone, rowsById: sd?.byId });
   const dnd = useSprintDrag((id, target) => void move.request([id], target));
@@ -99,8 +101,13 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
       return { ...g, members: all, rows: buildGroupRows(shown, sd.byId, { showClosed, sort: query.sort, dir: query.dir, groupKey: g.key }), summary: groupSummary(all) };
     });
     const viewCounts = Object.fromEntries(["my", "team", "relevant", "all"].map((v) => [v, population.filter((r) => rowFilter({ ...opts, view: v })(r) && visibleByTab(r, tabOpts)).length]));
+    // РБ-078: the rows the page counts (every group, before the tab and paging); completion of the active sprint
+    const counted = groups.flatMap((g) => g.members);
+    const summary = listSummary(counted);
+    const active = groups.find((g) => g.sprint?.state === "active");
+    if (active) summary.completion = groupSummary(active.members);
     return {
-      open, groups, viewCounts,
+      open, groups, viewCounts, summary,
       counts: tabCounts(population, opts),
       types: typeCounts(population, { ...opts, ...tabOpts }),
       people: peopleCounts(population, { ...opts, ...tabOpts }),
@@ -108,7 +115,10 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
   }, [sd, view, query, types, zone, showClosed, tab]);
 
   const [expanded, setExpanded] = useTreeExpansion(model ? model.groups.flatMap((g) => g.rows.filter((r) => !r.match).map((r) => r.id)) : []);
-  const selected = selectedIds.filter((id) => sd?.byId.has(id)); // tasks gone after a reload are no longer selected
+  // only tasks the list shows now stay selected (a filter change never leaves hidden tasks in a bulk action)
+  const shownIds = new Set(model ? model.groups.flatMap((g) => g.rows.filter((r) => r.match !== false).map((r) => r.id)) : []);
+  const selected = selectedIds.filter((id) => shownIds.has(id));
+  useRestoreScroll(Boolean(model));
   const allParents = model ? [...new Set(model.groups.flatMap((g) => parentIds(g.rows)))] : [];
 
   const changeStatus = async (t, status, reason, opts) => {
@@ -176,7 +186,9 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
       compact={compact}
       canCreate={canCreate}
       canDelete={canDelete}
-      showDepartment={showDepartment}
+      columns={columns}
+      sprintsById={sd.sprintsById}
+      inline={{ ...editing.inline, onSprint: g.key === "before" ? null : (t) => move.choose([t.id]) }}
       onStatus={changeStatus}
       {...sprintTableProps({
         groupKey: g.key,
@@ -185,6 +197,8 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
         zone,
         onMoveMenu: g.key === "before" ? null : (t) => move.choose([t.id]),
         dragSource: g.key === "before" ? null : dnd.source,
+        onDuplicate: canCreate ? (t) => setDuplicating(t) : null,
+        onCopyLink: (t) => void link.copy(t),
       })}
     />
   );
@@ -202,7 +216,7 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
     return { title: tr("До спринтів"), meta: tr("Закриті завдання до запуску спринтів · {n}", { n: g.members.length }) };
   };
   return (
-    <section className={`task-list-screen tk-list-screen sprint-page sprint-planning-page ${compact ? "compact" : ""} ${showCategory ? "show-category" : ""}`.trim()}>
+    <section className={`task-list-screen tk-list-screen sprint-page sprint-planning-page show-category ${compact ? "compact" : ""}`.trim()}>
       <header className="tk-page-head sprint-page-head">
         <div className="tk-page-title">
           <ViewModeTitle page={tr("Планування завдань")} view={view} onView={setView} counts={model?.viewCounts} teamAvailable={sd?.team_available !== false} />
@@ -236,20 +250,16 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
           assignees={sd?.assignees || []}
           categories={context.category_history || context.categories || []}
           departments={sd?.departments || []}
+          participants={participantsOf(sd?.rows)}
+          tags={context.tag_directory || []}
         >
           <TasksPopover align="end" label={tr("Вид")} triggerClassName="tk-btn tk-btn-secondary tk-btn-icon sprint-view-button" trigger={<TasksIcon name="menu" size={16} />}>
             <label className="tk-check">
               <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} />
               {tr("Компактні рядки")}
             </label>
-            <label className="tk-check">
-              <input type="checkbox" checked={showCategory} onChange={(e) => setShowCategory(e.target.checked)} />
-              {tr("Стовпець «Категорія»")}
-            </label>
-            <label className="tk-check">
-              <input type="checkbox" checked={showDepartment} onChange={(e) => setShowDepartment(e.target.checked)} />
-              {tr("Стовпець «Відділ»")}
-            </label>
+            <div className="tk-divider" />
+            <ColumnsMenu value={page.columns} onChange={page.setColumns} />
             <div className="tk-divider" />
             <div className="tk-stack">
               <TasksButton size="sm" icon="expand" disabled={!allParents.length} onClick={() => setExpanded(new Set(allParents))}>
@@ -262,19 +272,32 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
           </TasksPopover>
         </SprintToolbar>
         {selected.length > 0 && (
-          <div className="tk-bulkbar" role="region" aria-label={tr("Дії з вибраними завданнями")}>
-            <strong>{tr("Вибрано: {n}", { n: selected.length })}</strong>
-            <TasksButton size="sm" variant="ghost" icon="close" onClick={() => setSelected([])}>
-              {tr("Зняти вибір")}
-            </TasksButton>
-            <TasksButton size="sm" icon="calendar" disabled={busy} onClick={() => move.choose(selected)}>
-              {tr("Перемістити вибрані…")}
-            </TasksButton>
-            <TasksButton size="sm" variant="danger" icon="trash" disabled={busy} onClick={() => { setBulkResult(null); setBulkDeleting(true); }}>
-              {tr("Видалити вибрані")}
-            </TasksButton>
-          </div>
+          <BulkBar
+            rows={(sd?.rows || []).filter((t) => selected.includes(t.id))}
+            byId={sd.byId}
+            run={run}
+            reload={reload}
+            people={people}
+            directory={editing.inline.directory}
+            departments={editing.inline.departments}
+            departmentDirectory={editing.inline.departmentDirectory}
+            tags={editing.inline.tags}
+            tagDirectory={editing.inline.tagDirectory}
+            canCreateTag={editing.inline.canCreateTag}
+            createTag={editing.inline.createTag}
+            zone={zone}
+            onMove={(ids) => move.choose(ids)}
+            onDelete={() => {
+              setBulkResult(null);
+              setBulkOutcome(null);
+              setBulkDeleting(true);
+            }}
+            onClear={() => setSelected([])}
+            onResult={setBulkOutcome}
+            canDuplicate={canCreate}
+          />
         )}
+        <BulkResult result={bulkOutcome} onClose={() => setBulkOutcome(null)} />
         {bulkResult && (
           <div className={`tk-bulk-result ${bulkResult.failed.length ? "has-failures" : ""}`.trim()} role="status">
             <div>
@@ -293,6 +316,27 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
           <TasksStateMessage kind="loading" />
         ) : (
           <div className={`sprint-stack ${loading ? "task-list-refreshing" : ""}`.trim()} aria-busy={loading || undefined}>
+            <SprintSummary
+              summary={model.summary}
+              open={page.summary}
+              onToggle={() => page.setSummary(!page.summary)}
+              onStatus={(st) => {
+                page.set("statuses", [st]);
+                if (["completed", "cancelled"].includes(st)) page.setShowClosed(true);
+                page.setTab("active");
+              }}
+              onOverdue={() => page.setTab("overdue")}
+              onUnassigned={() => page.set("assignees", ["none"])}
+              completionLabel={tr("Виконання активного спринту")}
+            />
+            {editing.message && (
+              <p role="alert" className="tk-inline-error sprint-inline-error">
+                {editing.message}
+                <TasksButton size="sm" variant="ghost" icon="close" iconOnly onClick={editing.clearMessage}>
+                  {tr("Закрити повідомлення")}
+                </TasksButton>
+              </p>
+            )}
             {/* П-20: «Завершені спринти» opens the latest three on top of the sprints, collapsed; the rest is the history */}
             {showCompleted && (
               <div className="sprint-completed" id="sprint-completed" role="region" aria-label={tr("Завершені спринти")}>
@@ -314,8 +358,9 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
             {model.groups.map((g) => {
               const h = header(g),
                 divider = g.divider ? <QuarterDivider label={g.divider} /> : null;
-              const open = g.sprint?.state === "active" || g.key === "backlog";
-              const isCollapsed = collapsed.isCollapsed(g.key, open);
+              // a drill-down from «Команда» opens the sprint it names (РБ-079)
+              const open = g.sprint?.state === "active" || g.key === "backlog" || (drill?.sprint != null && g.key === drill.sprint);
+              const isCollapsed = page.isCollapsed(g.key, open);
               const accepts = g.key !== "before" && g.key !== "unassigned" && g.sprint?.state !== "closing";
               return (
                 <div key={g.key}>
@@ -330,7 +375,7 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
                     summary={h.summary}
                     hint={h.hint}
                     collapsed={isCollapsed}
-                    onToggle={() => collapsed.toggle(g.key, open)}
+                    onToggle={() => page.toggleCollapsed(g.key, open)}
                     drop={dnd.target(g.key, g.key === "backlog" ? "backlog" : g.key, accepts)}
                     actions={
                       canCreate && (g.sprint ? g.sprint.state !== "closing" : g.key === "backlog") ? (
@@ -342,6 +387,10 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
                   >
                     {h.note && <p className="sprint-hint tk-muted">{h.note}</p>}
                     {g.rows.length ? tableFor(g) : <p className="sprint-empty tk-muted">{isFiltered(query) || tab === "overdue" ? tr("Немає завдань за цими фільтрами.") : tr("Немає завдань.")}</p>}
+                    {/* РБ-073: «+ Додати завдання» in every sprint that accepts tasks and in Backlog */}
+                    {canCreate && (g.sprint ? g.sprint.state !== "closing" : g.key === "backlog") && (
+                      <QuickTaskRow target={g.sprint ? g.sprint.id : "backlog"} run={run} people={people} canAssign={context.capabilities.includes("tasks.assign")} zone={zone} label={h.title} />
+                    )}
                   </SprintSection>
                 </div>
               );
@@ -359,6 +408,10 @@ export default function SprintPlanningScreen({ context, revision, onDetails, onC
       />
       {move.dialog}
       {activeSprint == null && model && <p className="tk-muted sprint-empty">{tr("Активний спринт ще не створено: його створить планувальник протягом кількох хвилин.")}</p>}
+      {duplicating && (
+        <DuplicateTaskDialog task={duplicating} run={run} busy={busy} onClose={() => setDuplicating(null)} onDone={(copy) => { setDuplicating(null); onDetails?.({ id: copy.id, title: copy.title }); }} />
+      )}
+      <CopyLinkFeedback state={link.state} onClose={link.clear} />
       {deleting && (
         <DeleteTaskDialog task={deleting} run={run} busy={busy} onCancel={() => setDeleting(null)} onDone={(result) => { setDeleting(null); onDeleted?.(result); }} />
       )}

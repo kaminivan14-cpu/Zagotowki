@@ -53,7 +53,7 @@ test('РБ-016 + РБ-021: Activity collapsed with count; comment menu follows s
  const menus = d.getByRole('button', { name: 'Дії з коментарем' }); await expect(menus).toHaveCount(1) // only on the own comment
  await menus.click(); await page.getByRole('menuitem', { name: 'Редагувати' }).click()
  await d.getByRole('textbox', { name: 'Текст коментаря' }).fill('Мій коментар, виправлений'); await d.locator('.task-comment-edit').getByRole('button', { name: 'Зберегти', exact: true }).click()
- await expect.poll(() => commands().find(c => c.p_action === 'comment_edit')?.p_args).toEqual({ task_id: 5, version: 3, comment_id: 1, text: 'Мій коментар, виправлений' })
+ await expect.poll(() => commands().find(c => c.p_action === 'comment_edit')?.p_args).toEqual({ task_id: 5, version: 3, comment_id: 1, text: 'Мій коментар, виправлений', format: 'markdown' }) // Stage 5 (РБ-065)
  await d.getByRole('button', { name: 'Дії з коментарем' }).click(); await page.getByRole('menuitem', { name: 'Видалити' }).click()
  const confirm = page.getByRole('dialog').filter({ hasText: 'Видалити коментар?' }); await confirm.getByRole('button', { name: 'Видалити', exact: true }).click()
  await expect.poll(() => commands().find(c => c.p_action === 'comment_delete')?.p_args).toEqual({ task_id: 5, version: 3, comment_id: 1 })
@@ -111,13 +111,14 @@ test('РБ-026: create a Backlog task without assignee and deadline; leaving Bac
  const { commands } = await setup(page, { details: () => ({ task: row(3, 'Ідея', { status: 'backlog', assigned_to_employee_id: null, deadline_at: null }), assignee: null, creator: person(6, 'Олена'), ancestors: [], children: [], checklist: [], events: [], events_total: 1, permissions: { status: true, cancel: true, edit: true, assign: true, delete: true, checklist: true, checklist_toggle: true } }) })
  await page.getByRole('button', { name: 'Створити завдання', exact: true }).first().click(); const d = page.getByRole('dialog')
  await d.getByLabel('Назва', { exact: true }).fill('Ідея на потім'); await d.getByLabel('Статус', { exact: true }).selectOption('backlog')
- await d.getByLabel('Виконавець', { exact: true }).selectOption(''); await expect(d.locator('.tk-create-side .task-datetime-field input[type=text]')).toBeDisabled() // Stage 4 У-039: Backlog has no deadline
+ await d.getByLabel('Виконавець', { exact: true }).selectOption(''); await expect(d.locator('.tk-create-side').getByText('Без дедлайну', { exact: true })).toBeVisible() // Stage 4 У-039: Backlog has no deadline (Stage 5: no deadline picker at all)
  await d.getByRole('button', { name: 'Створити', exact: true }).click()
  await expect.poll(() => commands().find(c => c.p_action === 'create')?.p_args).toMatchObject({ title: 'Ідея на потім', status: 'backlog' })
  const args = commands().find(c => c.p_action === 'create').p_args
  expect(args).not.toHaveProperty('assigned_to_employee_id'); expect(args).not.toHaveProperty('deadline_at'); expect(args).not.toHaveProperty('recurrence')
  await page.goto('/?task=3'); const w = page.getByRole('dialog')
- await w.getByRole('button', { name: '→ До виконання', exact: true }).click()
+ // Stage 5 (РБ-060): the status chip under the title (no next-step button on the right of the header)
+ await w.locator('.task-workspace-badges').getByRole('button', { name: /Змінити статус/ }).click(); await page.getByRole('menuitemradio', { name: 'До виконання', exact: true }).click()
  await expect.poll(() => commands().find(c => c.p_action === 'status')?.p_args).toEqual({ task_id: 3, version: 3, status: 'todo' })
 })
 
@@ -145,6 +146,10 @@ for (const width of [375, 1440])
 // Stage 4 (mock-up, owner 2026-12-16): the planning header carries [Показати закриті] [Завершені спринти] [Фільтри]
 // [Створити завдання] — beside the full title at 1440 px; on narrower laptops the four actions take their own row
 // (no overflow, the title stays whole).
+// D-154 (owner 2026-12-28): the view selector is never cut — the actions stay beside the FULL title when both fit and
+// take their own row otherwise. Whether they fit at 1440 px depends on the font: yes with the macOS / Windows defaults,
+// no with the wider DejaVu Sans of the Linux CI (there the title used to end with «…»). The test checks the rule itself:
+// same row ⇔ title + gap + actions fit the header; the narrower layouts never fit.
 for (const [width, sameRow] of [[1100, false], [1440, true], [1024, false], [375, false]])
  test(`list header keeps the actions beside a long view description (${width})`, async ({ page }) => {
   await setup(page, { width })
@@ -155,11 +160,14 @@ for (const [width, sameRow] of [[1100, false], [1440, true], [1024, false], [375
   const m = await page.evaluate(() => {
    const head = document.querySelector('.tk-page-head'), title = head.querySelector('.tk-page-title'), actions = head.querySelector('.tk-page-actions'), desc = head.querySelector('.tk-page-description'), r = e => e.getBoundingClientRect()
    const h2 = title.querySelector('h2')
-   return { sameRow: Math.abs(r(actions).top - r(title).top) < 8, lines: Math.round(r(desc).height / parseFloat(getComputedStyle(desc).lineHeight)), titleRow: Math.round(r(title.firstElementChild).height), overflow: document.documentElement.scrollWidth > innerWidth, truncated: h2.scrollWidth > h2.clientWidth + 1 }
+   const need = r(title.querySelector('.task-list-view-trigger')).width + parseFloat(getComputedStyle(head).columnGap) + r(actions).width
+   return { sameRow: Math.abs(r(actions).top - r(title).top) < 8, fits: need <= head.clientWidth + 0.5, need: Math.round(need), room: head.clientWidth,
+    lines: Math.round(r(desc).height / parseFloat(getComputedStyle(desc).lineHeight)), titleRow: Math.round(r(title.firstElementChild).height), overflow: document.documentElement.scrollWidth > innerWidth, truncated: h2.scrollWidth > h2.clientWidth + 1 }
   })
-  if (!sameRow && width >= 1024) expect(m.truncated).toBe(false) // with the actions on their own row the title is whole
-  expect(m.sameRow).toBe(sameRow)
-  if (sameRow) expect(m.lines).toBeLessThanOrEqual(2)
+  if (width >= 1024) expect(m.truncated, JSON.stringify(m)).toBe(false) // the selector is whole on every desktop width
+  expect(m.sameRow, JSON.stringify(m)).toBe(m.fits) // beside the title exactly when both fit (font-dependent at 1440 px)
+  if (!sameRow) expect(m.sameRow, JSON.stringify(m)).toBe(false) // the narrower layouts never fit, whatever the font
+  if (m.sameRow) expect(m.lines).toBeLessThanOrEqual(2)
   expect(m.titleRow).toBeLessThanOrEqual(44) // the view selector itself stays on one line
   expect(m.overflow).toBe(false)
  })

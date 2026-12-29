@@ -73,6 +73,17 @@ export const events = localized({
   TASK_DEPARTMENT_CHANGED: "Змінено відділ",
   TASK_TIMER_STARTED: "Таймер запущено",
   TASK_TIMER_STOPPED: "Таймер зупинено",
+  // Stage 5 (РБ-062 … РБ-070)
+  TASK_TIMER_PAUSED: "Таймер на паузі",
+  TASK_TIMER_RESUMED: "Таймер продовжено",
+  TASK_DEPARTMENTS_CHANGED: "Змінено відділи",
+  TASK_PARTICIPANTS_CHANGED: "Змінено учасників",
+  // Stage 5 (РБ-077)
+  TASK_TAGS_CHANGED: "Змінено теги",
+  TASK_PLANNED_FOR_CHANGED: "Змінено «Заплановано на»",
+  TIME_ENTRY_ADDED: "Додано час",
+  TIME_ENTRY_CHANGED: "Змінено запис часу",
+  TIME_ENTRY_DELETED: "Видалено запис часу",
 });
 export const duration = (value) =>
   value == null

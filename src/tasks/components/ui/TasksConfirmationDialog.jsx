@@ -13,6 +13,8 @@ export default function TasksConfirmationDialog({
   danger = false,
   busy = false,
   error,
+  // `confirmDisabled`: the confirm button waits for required input (e.g. a name), the dialog stays open.
+  confirmDisabled = false,
   onConfirm,
   onCancel,
   // `informational`: one acknowledgement button (e.g. an action that is not allowed), no cancel.
@@ -54,6 +56,7 @@ export default function TasksConfirmationDialog({
         <TasksButton
           variant={danger ? "danger" : "primary"}
           onClick={onConfirm}
+          disabled={confirmDisabled}
           loading={busy}
           autoFocus
         >

@@ -7,6 +7,7 @@ import TasksPopover from "./ui/TasksPopover";
 import TasksSearchInput from "./ui/TasksSearchInput";
 import { statuses, priorities } from "../labels.uk";
 import { activeFilters, NONE, statusFilterIds } from "../taskFilters";
+import TasksDateTimePicker from "./ui/TasksDateTimePicker";
 // Search field of an open filter: focused after the panel has been placed inside the viewport and without scrolling
 // (an autoFocus on a field still outside the screen scrolled the page sideways on small screens).
 function FilterSearch(props) {
@@ -67,6 +68,8 @@ export function MultiSelectFilter({ label, options, value = [], onChange, search
         {shown.map((o) => (
           <label key={o.id} className="tk-check">
             <input type="checkbox" checked={value.includes(o.id)} onChange={(e) => toggle(o.id, e.target.checked)} />
+            {/* РБ-057: a department carries its palette colour in the filter too */}
+            {o.color && <span className={`tk-dept-dot tk-dept-${o.color}`} aria-hidden="true" />}
             <span className="task-multi-label">{o.label}</span>
             {o.note && <small className="tk-muted">{o.note}</small>}
           </label>
@@ -92,8 +95,10 @@ export function FilterChips({
   assignees,
   categories,
   departments,
+  participants = [],
+  tags = [],
 }) {
-  const chips = activeFilters(query, { assignees, categories, departments });
+  const chips = activeFilters(query, { assignees, categories, departments, participants, tags });
   if (!chips.length) return null;
   return (
     <div className="task-filter-chips" aria-label={tr("Активні фільтри")}>
@@ -121,6 +126,8 @@ export default function TaskFilters({
   assignees,
   categories,
   departments = [],
+  participants = [],
+  tags = [],
   onReset,
 }) {
   // the selected count is part of each filter's label: «Виконавець (2)» (РБ-033)
@@ -152,24 +159,35 @@ export default function TaskFilters({
       {multi(
         "departments",
         "Відділ",
-        departments.map((d) => ({ id: d.id, label: d.archived ? `${d.name} ${tr("(архів)")}` : d.name })),
+        departments.map((d) => ({ id: d.id, label: d.archived ? `${d.name} ${tr("(неактивний)")}` : d.name, hidden: d.archived, color: d.color })),
         { searchable: true, none: true },
       )}
+      {/* РБ-062: «Учасник» — several values, OR inside like the other filters */}
+      {multi(
+        "participants",
+        "Учасник",
+        participants.map((p) => ({ id: p.id, label: p.name, hidden: p.active === false, note: p.active === false ? tr("неактивний") : undefined })),
+        { searchable: true, none: true },
+      )}
+      {/* РБ-077: «Теги» — OR inside by default, «усі вибрані» = every selected tag (AND); inactive tags only by search */}
+      {multi(
+        "tags",
+        "Теги",
+        tags.map((g) => ({ id: g.id, label: g.active === false ? `${g.name} ${tr("(неактивний)")}` : g.name, hidden: g.active === false, color: g.color })),
+        { searchable: true },
+      )}
+      {query.tags?.length > 1 && (
+        <label className="tk-check task-tags-all">
+          <input type="checkbox" checked={Boolean(query.tags_all)} onChange={(e) => set("tags_all", e.target.checked)} />
+          {tr("Усі вибрані теги")}
+        </label>
+      )}
+      {/* РБ-058: the shared calendar field (date only) */}
       <TasksField label={tr("Дедлайн від")}>
-        <input
-          type="date"
-          aria-label={tr("Дедлайн від")}
-          value={query.deadline_from}
-          onChange={(e) => set("deadline_from", e.target.value)}
-        />
+        <TasksDateTimePicker mode="date" label={tr("Дедлайн від")} value={query.deadline_from || ""} placeholder={tr("Будь-коли")} onChange={(v) => set("deadline_from", v || "")} />
       </TasksField>
       <TasksField label={tr("Дедлайн до")}>
-        <input
-          type="date"
-          aria-label={tr("Дедлайн до")}
-          value={query.deadline_to}
-          onChange={(e) => set("deadline_to", e.target.value)}
-        />
+        <TasksDateTimePicker mode="date" label={tr("Дедлайн до")} value={query.deadline_to || ""} min={query.deadline_from || undefined} placeholder={tr("Будь-коли")} onChange={(v) => set("deadline_to", v || "")} />
       </TasksField>
       <div className="task-list-filters-actions">
         <TasksButton onClick={onReset}>{tr("Скинути фільтри")}</TasksButton>
