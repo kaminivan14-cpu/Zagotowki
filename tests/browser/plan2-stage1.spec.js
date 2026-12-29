@@ -146,6 +146,10 @@ for (const width of [375, 1440])
 // Stage 4 (mock-up, owner 2026-12-16): the planning header carries [Показати закриті] [Завершені спринти] [Фільтри]
 // [Створити завдання] — beside the full title at 1440 px; on narrower laptops the four actions take their own row
 // (no overflow, the title stays whole).
+// D-154 (owner 2026-12-28): the view selector is never cut — the actions stay beside the FULL title when both fit and
+// take their own row otherwise. Whether they fit at 1440 px depends on the font: yes with the macOS / Windows defaults,
+// no with the wider DejaVu Sans of the Linux CI (there the title used to end with «…»). The test checks the rule itself:
+// same row ⇔ title + gap + actions fit the header; the narrower layouts never fit.
 for (const [width, sameRow] of [[1100, false], [1440, true], [1024, false], [375, false]])
  test(`list header keeps the actions beside a long view description (${width})`, async ({ page }) => {
   await setup(page, { width })
@@ -156,11 +160,14 @@ for (const [width, sameRow] of [[1100, false], [1440, true], [1024, false], [375
   const m = await page.evaluate(() => {
    const head = document.querySelector('.tk-page-head'), title = head.querySelector('.tk-page-title'), actions = head.querySelector('.tk-page-actions'), desc = head.querySelector('.tk-page-description'), r = e => e.getBoundingClientRect()
    const h2 = title.querySelector('h2')
-   return { sameRow: Math.abs(r(actions).top - r(title).top) < 8, lines: Math.round(r(desc).height / parseFloat(getComputedStyle(desc).lineHeight)), titleRow: Math.round(r(title.firstElementChild).height), overflow: document.documentElement.scrollWidth > innerWidth, truncated: h2.scrollWidth > h2.clientWidth + 1 }
+   const need = r(title.querySelector('.task-list-view-trigger')).width + parseFloat(getComputedStyle(head).columnGap) + r(actions).width
+   return { sameRow: Math.abs(r(actions).top - r(title).top) < 8, fits: need <= head.clientWidth + 0.5, need: Math.round(need), room: head.clientWidth,
+    lines: Math.round(r(desc).height / parseFloat(getComputedStyle(desc).lineHeight)), titleRow: Math.round(r(title.firstElementChild).height), overflow: document.documentElement.scrollWidth > innerWidth, truncated: h2.scrollWidth > h2.clientWidth + 1 }
   })
-  if (!sameRow && width >= 1024) expect(m.truncated).toBe(false) // with the actions on their own row the title is whole
-  expect(m.sameRow).toBe(sameRow)
-  if (sameRow) expect(m.lines).toBeLessThanOrEqual(2)
+  if (width >= 1024) expect(m.truncated, JSON.stringify(m)).toBe(false) // the selector is whole on every desktop width
+  expect(m.sameRow, JSON.stringify(m)).toBe(m.fits) // beside the title exactly when both fit (font-dependent at 1440 px)
+  if (!sameRow) expect(m.sameRow, JSON.stringify(m)).toBe(false) // the narrower layouts never fit, whatever the font
+  if (m.sameRow) expect(m.lines).toBeLessThanOrEqual(2)
   expect(m.titleRow).toBeLessThanOrEqual(44) // the view selector itself stays on one line
   expect(m.overflow).toBe(false)
  })
