@@ -13,6 +13,9 @@ test('Production Orders module access preserves every other effective permission
   await db.exec(await readFile('tests/fixtures/production-role-policy.sql','utf8'))
   await db.exec(`DELETE FROM app_private.role_permissions WHERE permission LIKE 'orders.%' AND role NOT IN ('administrator','manager');`)
   const matrix=()=>db.query(`SELECT role,permission,app_private.role_has_permission(role,permission) allowed FROM (SELECT DISTINCT role FROM app_private.role_permissions UNION SELECT unnest(ARRAY['su-chef','shift-manager','sushi-master','crafter'])) r CROSS JOIN (SELECT DISTINCT permission FROM app_private.role_permissions)p ORDER BY role,permission`)
+  // Stage 5 (У-054): the lockout guard keeps one active employee with «Керування ролями»; employee 1 walks through every
+  // role below, so a second (synthetic) owner holds role management meanwhile
+  await db.exec(`INSERT INTO auth.users(id,email) VALUES('${uid(9)}','nine@example.invalid'); INSERT INTO public."Employees"(id,name,role,active,auth_user_id) VALUES(9,'Synthetic owner','owner',true,'${uid(9)}');`)
   const before=(await matrix()).rows
   await db.exec(await readFile('supabase/upgrades/production/10_orders_role_access.sql','utf8'))
   await db.exec(await readFile('tests/orders-role-access-smoke.sql','utf8'))

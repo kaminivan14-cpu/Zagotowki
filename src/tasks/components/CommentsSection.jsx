@@ -6,6 +6,10 @@ import TasksConfirmationDialog from "./ui/TasksConfirmationDialog";
 import PersonAvatar from "../employees/PersonAvatar";
 import { instantLabel } from "../dateTime";
 import { commentThreads } from "./commentThreads";
+import RichText from "./RichText";
+import RichTextEditor from "./RichTextEditor";
+import { plainText } from "../richText";
+import { useDraft } from "../drafts";
 // Comments are COMMENT_ADDED activity events; posting uses the existing `comment` command.
 // РБ-021 / У-009: the «⋯» menu offers Edit (author only) and Delete (author, director, administrator) exactly as the
 // server reports in `comment.can_edit` / `comment.can_delete`; the server checks the same rules again. A deleted
@@ -18,19 +22,27 @@ import { commentThreads } from "./commentThreads";
 // <автор>: «…»» and jumps to that comment (scrolled into view and briefly highlighted).
 // only the beginning of the answered comment (owner request 2026-11-29: «only part of them, 10 characters»)
 const excerpt = (text, max = 10) => {
-  const line = String(text || "").replace(/\s+/g, " ").trim();
+  const line = plainText(text, "markdown");
   return line.length > max ? `${line.slice(0, max).trimEnd()}…` : line;
 };
 const removed = (c) => Boolean(c?.comment?.deleted_at || c?.metadata?.deleted);
 
-export default function CommentsSection({ task, events, run, busy, zone }) {
+// Stage 5 (РБ-065 / РБ-066 / РБ-068): comments, replies and edits use the rich editor (format "markdown"); a comment saved
+// before Stage 5 is shown as is; pasted screenshots become attachments referenced in the text; an unsent comment, reply or
+// edit is a draft (closing the card asks first).
+export default function CommentsSection({ task, events, run, busy, zone, scope, onPasteFiles, onOpenAttachment }) {
   const threads = commentThreads(events),
-    [editing, setEditing] = useState(null), // { id, text }
+    [editing, setEditing] = useState(null), // { id, text, original }
     [deleting, setDeleting] = useState(null),
     [replying, setReplying] = useState(null), // { thread, to, text }
+    [draft, setDraft] = useState(""),
+    [draftKey, setDraftKey] = useState(0),
     [highlight, setHighlight] = useState(null),
     root = useRef(null),
     timer = useRef(null);
+  useDraft(scope, Boolean(draft.trim()));
+  useDraft(scope, Boolean(replying?.text?.trim()));
+  useDraft(scope, Boolean(editing && editing.text !== editing.original));
   useEffect(() => () => clearTimeout(timer.current), []);
   const jump = (id) => {
     const el = root.current?.querySelector(`[data-comment-id="${id}"]`);
@@ -72,7 +84,7 @@ export default function CommentsSection({ task, events, run, busy, zone }) {
                 label={tr("Дії з коментарем")}
                 disabled={busy}
                 items={[
-                  state.can_edit ? { label: tr("Редагувати"), icon: "edit", onSelect: () => setEditing({ id: c.id, text: c.metadata?.text || "" }) } : null,
+                  state.can_edit ? { label: tr("Редагувати"), icon: "edit", onSelect: () => setEditing({ id: c.id, text: c.metadata?.text || "", original: c.metadata?.text || "" }) } : null,
                   state.can_delete ? { label: tr("Видалити"), icon: "trash", danger: true, onSelect: () => setDeleting(c) } : null,
                 ]}
               />
@@ -103,39 +115,31 @@ export default function CommentsSection({ task, events, run, busy, zone }) {
                 e.preventDefault();
                 const text = editing.text.trim();
                 if (!text) return;
-                if (text === (c.metadata?.text || "").trim() || (await run("comment_edit", { ...base, comment_id: c.id, text }))) setEditing(null);
+                if (text === editing.original.trim() || (await run("comment_edit", { ...base, comment_id: c.id, text, format: "markdown" }))) setEditing(null);
               }}
             >
-              <label className="tk-field">
-                <span className="sr-only">{tr("Текст коментаря")}</span>
-                <textarea
-                  aria-label={tr("Текст коментаря")}
-                  value={editing.text}
-                  required
-                  maxLength={10000}
-                  rows={3}
-                  autoFocus
-                  onChange={(e) => setEditing({ id: c.id, text: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setEditing(null);
-                    }
-                  }}
-                />
-              </label>
+              <RichTextEditor
+                compact
+                autoFocus
+                value={c.metadata?.text || ""}
+                format={state.format || c.metadata?.format || "plain"}
+                label={tr("Текст коментаря")}
+                maxLength={10000}
+                onChange={(text) => setEditing((x) => (x ? { ...x, text } : x))}
+                onCancel={() => setEditing(null)}
+                onSubmit={() => document.getElementById(`comment-edit-${c.id}`)?.click()}
+                onPasteFiles={onPasteFiles}
+              />
               <div className="tk-row">
-                <TasksButton type="submit" size="sm" variant="primary" disabled={busy}>
+                <TasksButton id={`comment-edit-${c.id}`} type="submit" size="sm" variant="primary" disabled={busy}>
                   {tr("Зберегти")}
                 </TasksButton>
                 <TasksButton size="sm" variant="ghost" onClick={() => setEditing(null)}>
                   {tr("Скасувати")}
                 </TasksButton>
               </div>
-            </form>
-          ) : (
-            <p className="task-comment-text">{c.metadata?.text}</p>
+            </form>          ) : (
+            <RichText className="task-comment-text" value={c.metadata?.text} format={state.format || c.metadata?.format || "plain"} onOpenAttachment={onOpenAttachment} />
           )}
           {canWrite && state.can_reply === true && editing?.id !== c.id && (
             <TasksButton
@@ -166,7 +170,7 @@ export default function CommentsSection({ task, events, run, busy, zone }) {
             <strong>{s.actor?.name || tr("Система")}</strong>
             {s.created_at && <time dateTime={s.created_at}>{instantLabel(s.created_at, zone)}</time>}
           </p>
-          <p className="task-comment-text">{s.text}</p>
+          <RichText className="task-comment-text" value={s.text} format="plain" />
           {canWrite && (
             <TasksButton size="sm" variant="link" className="task-comment-reply-action" disabled={busy} onClick={() => setReplying({ thread: s.id, to: s.id, name: s.actor?.name || "", text: "" })}>
               {tr("Відповісти")}
@@ -197,30 +201,25 @@ export default function CommentsSection({ task, events, run, busy, zone }) {
                   e.preventDefault();
                   const text = replying.text.trim();
                   if (!text) return;
-                  if (await run("comment", { ...base, text, reply_to: replying.to })) setReplying(null);
+                  if (await run("comment", { ...base, text, format: "markdown", reply_to: replying.to })) setReplying(null);
                 }}
               >
-                <label className="tk-field">
+                <div className="tk-field">
                   <span className="tk-field-label">{replying.name ? tr("Відповідь для {name}", { name: replying.name }) : tr("Відповідь")}</span>
-                  <textarea
-                    aria-label={tr("Текст відповіді")}
-                    value={replying.text}
-                    required
-                    maxLength={10000}
-                    rows={2}
+                  <RichTextEditor
+                    compact
                     autoFocus
-                    onChange={(e) => setReplying({ ...replying, text: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setReplying(null);
-                      }
-                    }}
+                    value=""
+                    label={tr("Текст відповіді")}
+                    maxLength={10000}
+                    onChange={(text) => setReplying((r) => (r ? { ...r, text } : r))}
+                    onCancel={() => setReplying(null)}
+                    onSubmit={() => document.getElementById(`reply-send-${th.id}`)?.click()}
+                    onPasteFiles={onPasteFiles}
                   />
-                </label>
+                </div>
                 <div className="tk-row">
-                  <TasksButton type="submit" size="sm" variant="primary" icon="comment" disabled={busy}>
+                  <TasksButton id={`reply-send-${th.id}`} type="submit" size="sm" variant="primary" icon="comment" disabled={busy}>
                     {tr("Надіслати відповідь")}
                   </TasksButton>
                   <TasksButton size="sm" variant="ghost" onClick={() => setReplying(null)}>
@@ -237,16 +236,30 @@ export default function CommentsSection({ task, events, run, busy, zone }) {
           className="tk-form task-comment-form"
           onSubmit={async (e) => {
             e.preventDefault();
-            const f = e.currentTarget;
-            if (await run("comment", { ...base, text: new FormData(f).get("text") })) f.reset();
+            const text = draft.trim();
+            if (!text) return;
+            if (await run("comment", { ...base, text, format: "markdown" })) {
+              setDraft("");
+              setDraftKey((n) => n + 1);
+            }
           }}
         >
-          <label className="tk-field">
+          <div className="tk-field">
             <span className="tk-field-label">{tr("Додати коментар")}</span>
-            <textarea name="text" required maxLength={10000} rows={3} placeholder={tr("Напишіть коментар...")} />
-          </label>
+            <RichTextEditor
+              key={draftKey}
+              compact
+              value=""
+              label={tr("Додати коментар")}
+              placeholder={tr("Напишіть коментар...")}
+              maxLength={10000}
+              onChange={setDraft}
+              onSubmit={() => document.getElementById(`comment-send-${task.id}`)?.click()}
+              onPasteFiles={onPasteFiles}
+            />
+          </div>
           <div className="tk-row">
-            <TasksButton type="submit" size="sm" variant="primary" icon="comment" disabled={busy}>
+            <TasksButton id={`comment-send-${task.id}`} type="submit" size="sm" variant="primary" icon="comment" disabled={busy || !draft.trim()}>
               {tr("Додати коментар")}
             </TasksButton>
           </div>

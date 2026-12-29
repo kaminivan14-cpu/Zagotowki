@@ -9,9 +9,10 @@ import {
 } from "../admin/labels";
 import TasksDialog from "../components/ui/TasksDialog";
 import { PersonAvatar } from "../organization/OrganizationScreen";
-import { moduleStates, capabilityGroup, roleSummary } from "./model";
+import { moduleStates, capabilityGroup } from "./model";
 import "./access.css";
 import TasksButton from "../components/ui/TasksButton";
+import RoleMatrix from "./RoleMatrix";
 const explanation =
   "Системна роль визначає дозволи в застосунку. Виробнича роль визначає функцію працівника і сама по собі не надає системних дозволів.";
 const status = (e) =>
@@ -74,7 +75,7 @@ function Permissions({ capabilities }) {
     </div>
   );
 }
-export default function AccessScreen({ directory, revision }) {
+export default function AccessScreen({ directory, revision, run, busy }) {
   const [tab, setTab] = useState("roles"),
     [data, setData] = useState(null),
     [failed, setFailed] = useState(false),
@@ -183,28 +184,8 @@ export default function AccessScreen({ directory, revision }) {
         </div>
       )}
       {tab === "roles" ? (
-        <div className="access-role-grid">
-          {roles.map((r) => {
-            const permissions = failed ? null : r.capabilities;
-            return (
-              <article className="access-role" key={r.role}>
-                <h3>{roleName(r.role)}</h3>
-                <span className="access-badge">
-                  {tr("Користувачів: {n}", { n: r.user_count })}
-                </span>
-                <p>{roleSummary(permissions)}</p>
-                <Modules compact capabilities={permissions} />
-                <TasksButton
-                  type="submit"
-                  onClick={() => setDetail({ role: r.role })}
-                  aria-label={tr("Переглянути дозволи: {name}", { name: roleName(r.role) })}
-                >
-                  {tr("Переглянути дозволи")}
-                </TasksButton>
-              </article>
-            );
-          })}
-        </div>
+        // РБ-055: the editable role × permission matrix (read-only without «Керування ролями»)
+        <RoleMatrix run={run} busy={busy} revision={revision} zone={directory?.settings?.company_timezone} onOpenRole={(role) => setDetail({ role })} />
       ) : (
         <>
           <label>

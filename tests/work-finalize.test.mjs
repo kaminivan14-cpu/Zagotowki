@@ -83,9 +83,10 @@ test('attachments: Word, Excel and PDF documents, type and size validation, acce
  // unsupported type and oversized files are refused by the server even when the object exists
  await assert.rejects(cmd('file_register',{...(await put(2,'application/x-msdownload')),name:'tool.exe'}),/ATTACHMENT_TYPE/)
  await assert.rejects(cmd('file_register',{...(await put(2,'text/html')),name:'page.html'}),/ATTACHMENT_TYPE/)
- await assert.rejects(cmd('file_register',{...(await put(2,'application/pdf',20971521)),name:'huge.pdf'}),/ATTACHMENT_TOO_LARGE/)
+ // Stage 5 (РБ-066 / У-061, changes РБ-014): 5 MB per new file instead of 20 MB
+ await assert.rejects(cmd('file_register',{...(await put(2,'application/pdf',5242881)),name:'huge.pdf'}),/ATTACHMENT_TOO_LARGE/)
  await assert.rejects(cmd('file_register',{...(await put(2,'application/pdf',100,'image/png')),name:'spoof.pdf'}),/INVALID_ATTACHMENT/)
- const limit=await put(2,'application/pdf',20971520);assert.ok(await cmd('file_register',{...limit,name:'exactly-20MiB.pdf'}))
+ const limit=await put(2,'application/pdf',5242880);assert.ok(await cmd('file_register',{...limit,name:'exactly-5MiB.pdf'}))
  // the name must match the declared type (D-39): a renamed file is refused; CSV from Windows (vnd.ms-excel) is fine
  await assert.rejects(cmd('file_register',{...(await put(2,'application/vnd.openxmlformats-officedocument.wordprocessingml.document')),name:'invoice.pdf'}),/ATTACHMENT_TYPE/)
  await assert.rejects(cmd('file_register',{...(await put(2,'application/pdf')),name:'setup.exe'}),/ATTACHMENT_TYPE/)
@@ -95,7 +96,7 @@ test('attachments: Word, Excel and PDF documents, type and size validation, acce
  // details show name, author and upload time for every document
  const d=await details(task.id);assert.equal(d.attachments.length,7)
  for(const a of d.attachments){assert.equal(a.uploaded_by.name,'Synthetic two');assert.ok(!Number.isNaN(Date.parse(a.created_at)))}
- assert.deepEqual(d.attachments.map(a=>a.name).sort(),['budget.xlsx','contract.pdf','exactly-20MiB.pdf','export.CSV','legacy.doc','legacy.xls','report.docx'])
+ assert.deepEqual(d.attachments.map(a=>a.name).sort(),['budget.xlsx','contract.pdf','exactly-5MiB.pdf','export.CSV','legacy.doc','legacy.xls','report.docx'])
  // read / download access goes through tasks_file: assignee yes, unrelated employee no
  await as(5);assert.equal((await db.query('SELECT public.tasks_file($1::uuid) v',[ids['report.docx']])).rows[0].v.name,'report.docx')
  await as(1);await assert.rejects(db.query('SELECT public.tasks_file($1::uuid) v',[ids['report.docx']]),/TASKS_DENIED/)
@@ -108,7 +109,7 @@ test('attachments: Word, Excel and PDF documents, type and size validation, acce
  // the stored object itself is never deleted by the metadata removal
  assert.equal((await sql(`SELECT count(*)::int c FROM storage.objects WHERE name=(SELECT object_key FROM public."Task_files" WHERE id=$1)`,[ids['legacy.xls']]))[0].c,1)
  const bucket=(await sql(`SELECT public,file_size_limit,allowed_mime_types FROM storage.buckets WHERE id='tasks-private'`))[0]
- assert.equal(bucket.public,false);assert.equal(Number(bucket.file_size_limit),20971520);for(const [,mime] of docs)assert.ok(bucket.allowed_mime_types.includes(mime),mime)
+ assert.equal(bucket.public,false);assert.equal(Number(bucket.file_size_limit),5242880);for(const [,mime] of docs)assert.ok(bucket.allowed_mime_types.includes(mime),mime)
 })
 
 test('status changes are written to the activity log with old and new values; reading notifications keeps the log',async t=>{

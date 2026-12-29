@@ -1,8 +1,6 @@
-import DateTimeInput from "./DateTimeInput";
 import { useEffect, useRef, useState } from "react";
 import { errorText, read } from "../client";
 import { moveTargets, sprintTitle, quarterLabel } from "../sprints";
-import { parseInput } from "../inputDateTime";
 import TasksDialog from "./ui/TasksDialog";
 // TODO: Disabled — the legacy editor stylesheet (task-editor / editor-actions) broke the dialog header and footer
 // layout; the create dialog is styled by components/task-workspace.css only.
@@ -21,9 +19,20 @@ import TasksSwitch from "./ui/TasksSwitch";
 import TasksConfirmationDialog from "./ui/TasksConfirmationDialog";
 import TaskSearchSelect from "./TaskSearchSelect";
 import { StatusBadge } from "./TaskBadges";
+import TasksDateTimePicker from "./ui/TasksDateTimePicker";
+import EstimatePicker from "./EstimatePicker";
+import MultiPicker from "./MultiPicker";
+import TagPicker from "./TagPicker";
+import { DepartmentChip } from "./DepartmentChips";
+import RichTextEditor from "./RichTextEditor";
+import PersonAvatar from "../employees/PersonAvatar";
+import { markdownToPlain } from "../richText";
+import { useDraft, discardDrafts } from "../drafts";
+import { DEFAULT_ESTIMATE } from "../duration";
 // РБ-027: one «Створити» form with a type selector — Звичайне завдання (default) · Періодичне завдання · Процес.
 // Title, description and assignee are shared inputs that stay mounted, so switching the type never loses them.
 // РБ-022: ordinary tasks have no recurrence any more; recurrence lives only in recurring templates.
+const localDayOf = (iso, zone) => new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 const createTypes = [
   ["ordinary", "Звичайне завдання"],
   ["recurring", "Періодичне завдання"],
@@ -74,7 +83,24 @@ export default function TaskCreateDialog({
     [target, setTarget] = useState(
       String(initialEmployeeId || context.employee_id),
     ),
-    [estimate, setEstimate] = useState("30"),
+    [estimate, setEstimate] = useState(DEFAULT_ESTIMATE), // РБ-059: 30 minutes by default
+    // Stage 5: departments + participants (РБ-062), «Заплановано на» (РБ-064), the rich description (РБ-065), the deadline
+    // of the shared «calendar + time» field (РБ-058), the category (a subtask copies the parent's, РБ-063)
+    [departmentIds, setDepartmentIds] = useState([]),
+    [participantIds, setParticipantIds] = useState([]),
+    // РБ-077: tags of the new task (never copied from the parent: subtasks do not inherit tags)
+    [tagIds, setTagIds] = useState([]),
+    [plannedFor, setPlannedFor] = useState(null),
+    [description, setDescription] = useState(""),
+    [category, setCategory] = useState(""),
+    [deadline, setDeadline] = useState(() => {
+      try {
+        return localToInstant(`${addDays(context.today, 7)}T17:00`, context.settings.company_timezone);
+      } catch {
+        return null;
+      }
+    }),
+    [directory, setDirectory] = useState(null),
     [interrupt, setInterrupt] = useState(false),
     // РБ-026: Backlog tasks may be saved without assignee and deadline. Stage 4 (У-039): Backlog = no sprint and no deadline.
     [backlog, setBacklog] = useState(initialSprint === "backlog"),
@@ -93,6 +119,32 @@ export default function TaskCreateDialog({
     [subtasks, setSubtasks] = useState([]),
     [checklist, setChecklist] = useState([]),
     [dependencies, setDependencies] = useState([]);
+  useEffect(() => {
+    let live = true;
+    read("tasks_people")
+      .then((r) => live && setDirectory(Array.isArray(r) ? r : null))
+      .catch(() => live && setDirectory(null));
+    return () => {
+      live = false;
+    };
+  }, []);
+  // РБ-063 / У-058: a chosen parent pre-fills its active departments and category (they can be changed before saving)
+  const inheritFrom = async (p) => {
+    if (!p) return;
+    try {
+      const d = await read("tasks_details", { p_task: p.id });
+      const active = new Set((context.departments || []).map((x) => Number(x.id)));
+      setDepartmentIds((d.departments || []).map((x) => Number(x.id)).filter((id) => active.has(id)));
+      const cat = d.task?.category_id;
+      setCategory(cat && context.categories.some((c) => c.id === cat) ? String(cat) : "");
+    } catch {
+      /* the parent is still linked; the server copies its values on its own */
+    }
+  };
+  useEffect(() => {
+    if (initialParent) void inheritFrom(initialParent);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     let live = true;
     read("tasks_sprints")
@@ -131,7 +183,7 @@ export default function TaskCreateDialog({
       p = progress.current;
     if (type === "process") {
       // the existing process wizard (Processes section) receives the shared fields
-      onProcessDraft?.({ title: f.get("title").trim(), description: f.get("description") || "" });
+      onProcessDraft?.({ title: f.get("title").trim(), description: markdownToPlain(description) });
       onClose();
       return;
     }
@@ -143,10 +195,11 @@ export default function TaskCreateDialog({
       }
       const template = {
         title: f.get("title").trim(),
-        description: f.get("description") || "",
+        description: markdownToPlain(description),
         priority: f.get("priority"),
-        category_id: f.get("category_id") ? Number(f.get("category_id")) : null,
-        ...(f.get("task_department_id") ? { task_department_id: Number(f.get("task_department_id")) } : {}),
+        category_id: category ? Number(category) : null,
+        // recurring templates keep one department (РБ-034); the first chosen one
+        ...(departmentIds.length ? { task_department_id: departmentIds[0] } : {}),
         assigned_to_employee_id: Number(target),
         estimated_minutes: Number(estimate),
         checklist: checklist.map((x) => x.trim()).filter(Boolean),
@@ -165,26 +218,29 @@ export default function TaskCreateDialog({
       return;
     }
     if (!p.task) {
-      const deadline = f.get("deadline")
-        ? localToInstant(f.get("deadline"), context.settings.company_timezone)
-        : null;
+      const rich = description.trim() ? { description, description_format: "markdown" } : { description: "" };
+      const links = {
+        ...(departmentIds.length ? { department_ids: departmentIds } : parent ? { department_ids: [] } : {}),
+        ...(participantIds.length ? { participant_ids: participantIds } : {}),
+        ...(tagIds.length ? { tag_ids: tagIds } : {}),
+        ...(plannedFor?.date ? { planned_for_date: plannedFor.date, planned_for_time: plannedFor.time || null } : {}),
+      };
       const args = backlog
         ? {
             title: f.get("title").trim(),
-            description: f.get("description"),
-            category_id: f.get("category_id") || null,
+            ...rich,
+            category_id: category ? Number(category) : null,
             priority: f.get("priority"),
             estimated_minutes: Number(estimate),
             status: "backlog",
-            ...(f.get("task_department_id") ? { task_department_id: Number(f.get("task_department_id")) } : {}),
+            ...links,
             ...(target ? { assigned_to_employee_id: Number(target) } : {}),
-            ...(deadline ? { deadline_at: deadline } : {}),
             ...(parent ? { parent_task_id: parent.id } : {}),
           }
         : {
             title: f.get("title").trim(),
-            description: f.get("description"),
-            category_id: f.get("category_id") || null,
+            ...rich,
+            category_id: category ? Number(category) : null,
             priority: f.get("priority"),
             urgency: interrupt ? "critical_now" : "normal",
             estimated_minutes: Number(estimate),
@@ -194,7 +250,7 @@ export default function TaskCreateDialog({
             planned_date: initialPlannedDate || null,
             // Stage 4: the shown Sprint value (a month beyond the created sprints is created by the server)
             ...(typeof sprintValue === "number" ? { sprint: sprintValue } : {}),
-            ...(f.get("task_department_id") ? { task_department_id: Number(f.get("task_department_id")) } : {}),
+            ...links,
             ...(parent ? { parent_task_id: parent.id } : {}),
           };
       if (
@@ -248,6 +304,7 @@ export default function TaskCreateDialog({
     onClose();
     onTaskCreated?.(p.task);
   }
+  useDraft("create", dirty && !saved);
   // Closing a form with typed content asks first; an untouched form closes immediately.
   const requestClose = () => {
     if (busy) return;
@@ -405,7 +462,15 @@ export default function TaskCreateDialog({
                     "Додайте опис завдання, деталі, очікуваний результат.",
                   )}
                 >
-                  <textarea name="description" maxLength={20000} rows={5} />
+                  <RichTextEditor
+                    value=""
+                    label={tr("Опис")}
+                    placeholder={tr("Опишіть завдання…")}
+                    onChange={(v) => {
+                      setDescription(v);
+                      setDirty(true);
+                    }}
+                  />
                 </TasksField>
               </CreateSection>
               {type !== "process" && (
@@ -506,7 +571,7 @@ export default function TaskCreateDialog({
                 {tr("Параметри завдання")}
               </h3>
               <TasksField label={tr("Категорія")}>
-                <select name="category_id">
+                <select name="category_id" value={category} onChange={(e) => setCategory(e.target.value)}>
                   <option value="">{tr("Без категорії")}</option>
                   {context.categories.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -515,19 +580,71 @@ export default function TaskCreateDialog({
                   ))}
                 </select>
               </TasksField>
-              {/* РБ-034: optional, empty by default; subtasks never inherit it */}
-              <TasksField label={tr("Відділ")}>
-                <select name="task_department_id" defaultValue="">
-                  <option value="">{tr("Не вказано")}</option>
-                  {(context.departments || [])
-                    .filter((d) => d.active !== false)
-                    .map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                </select>
-              </TasksField>
+              {/* РБ-062: several departments (palette chips), optional; a subtask starts with the parent's (РБ-063) */}
+              <div className="tk-field">
+                <span className="tk-field-label">{tr("Відділи")}</span>
+                <MultiPicker
+                  label={tr("Відділи")}
+                  value={departmentIds}
+                  selected={(context.departments || []).filter((d) => departmentIds.includes(Number(d.id)))}
+                  options={(context.departments || []).filter((d) => d.active !== false).map((d) => ({ id: d.id, label: d.name }))}
+                  addLabel={tr("Обрати відділи")}
+                  renderChip={(d, remove) => <DepartmentChip department={d} onRemove={remove} />}
+                  onChange={(ids) => {
+                    setDepartmentIds(ids.map(Number));
+                    setDirty(true);
+                  }}
+                />
+              </div>
+              {type === "ordinary" && (
+                <div className="tk-field">
+                  <span className="tk-field-label">{tr("Теги")}</span>
+                  <TagPicker
+                    value={tagIds}
+                    tags={context.tags || []}
+                    directory={context.tag_directory || []}
+                    canCreate={(context.capabilities || []).includes("tags.create") || (context.capabilities || []).includes("dictionaries.manage")}
+                    onCreate={async (name) => {
+                      let failure = null;
+                      const tag = await run("tag_create", { name }, { onError: (e) => (failure = e) });
+                      if (!tag) throw new Error(errorText(failure || new Error("PENDING_OPERATION")));
+                      return tag;
+                    }}
+                    onChange={(ids) => {
+                      setTagIds(ids.map(Number));
+                      setDirty(true);
+                    }}
+                  />
+                </div>
+              )}
+              {type === "ordinary" && (
+                <div className="tk-field">
+                  <span className="tk-field-label">{tr("Учасники")}</span>
+                  <MultiPicker
+                    label={tr("Учасники")}
+                    value={participantIds}
+                    selected={(directory || people).filter((p) => participantIds.includes(Number(p.id)))}
+                    options={(directory || people).map((p) => ({ id: p.id, label: p.name }))}
+                    addLabel={tr("Обрати учасників")}
+                    emptyText={tr("Немає")}
+                    renderChip={(p, remove) => (
+                      <span className="tk-person-chip">
+                        <PersonAvatar person={p} size={20} />
+                        <span>{p.name}</span>
+                        {remove && (
+                          <button type="button" className="tk-dept-chip-remove" aria-label={tr("Прибрати учасника {name}", { name: p.name })} onClick={remove}>
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    )}
+                    onChange={(ids) => {
+                      setParticipantIds(ids.map(Number));
+                      setDirty(true);
+                    }}
+                  />
+                </div>
+              )}
               {type === "ordinary" && (
               <TasksField label={tr("Статус")}>
                 <select
@@ -618,27 +735,51 @@ export default function TaskCreateDialog({
                       : `${tr("Часовий пояс")}: ${context.settings.company_timezone}`
                   }
                 >
-                  <DateTimeInput
-                    name="deadline"
-                    type="datetime-local"
-                    disabled={backlog}
-                    defaultValue={`${addDays(context.today, 7)}T17:00`}
-                    onChange={(e) => setDeadlineDay(parseInput(e.target.value, "datetime-local")?.slice(0, 10) || null)}
-                  />
+                  {backlog ? (
+                    <span className="tk-muted">{tr("Без дедлайну")}</span>
+                  ) : (
+                    <TasksDateTimePicker
+                      mode="instant"
+                      label={tr("Дедлайн")}
+                      value={deadline}
+                      zone={context.settings.company_timezone}
+                      today={context.today}
+                      placeholder={tr("Без дедлайну")}
+                      onChange={(v) => {
+                        setDeadline(v);
+                        setDeadlineDay(v ? localDayOf(v, context.settings.company_timezone) : null);
+                        setDirty(true);
+                      }}
+                    />
+                  )}
                 </TasksField>
                 )}
-                <TasksField label={tr("Орієнтовний час, хв")} required>
-                  <input
-                    name="estimated_minutes"
-                    required
-                    type="number"
-                    min="1"
-                    max="525600"
+                <TasksField label={tr("Орієнтовний час")} required>
+                  <EstimatePicker
                     value={estimate}
-                    onChange={(e) => setEstimate(e.target.value)}
+                    onChange={(m) => {
+                      setEstimate(m);
+                      setDirty(true);
+                    }}
                   />
                 </TasksField>
               </div>
+              {type === "ordinary" && (
+                <TasksField label={tr("Заплановано на")} hint={tr("Коли саме ви плануєте це зробити; дедлайн і спринт від цього не змінюються.")}>
+                  <TasksDateTimePicker
+                    mode="date-time"
+                    label={tr("Заплановано на")}
+                    value={plannedFor}
+                    zone={context.settings.company_timezone}
+                    today={context.today}
+                    placeholder={tr("Не заплановано")}
+                    onChange={(v) => {
+                      setPlannedFor(v);
+                      setDirty(true);
+                    }}
+                  />
+                </TasksField>
+              )}
               {canInterrupt && !backlog && type === "ordinary" && (
                 <div className="tk-create-group">
                   <TasksSwitch
@@ -685,6 +826,7 @@ export default function TaskCreateDialog({
                     onSelect={(t) => {
                       setParent(t);
                       setParentPicker(false);
+                      void inheritFrom(t);
                     }}
                     placeholder={tr("Пошук батьківського завдання...")}
                   />
@@ -725,13 +867,14 @@ export default function TaskCreateDialog({
       </form>
       {confirmClose && (
         <TasksConfirmationDialog
-          title={tr("Закрити без збереження?")}
+          title={tr("Є незбережені зміни. Закрити без збереження?")}
           text={tr("Введені дані буде втрачено.")}
           confirmLabel={tr("Закрити")}
-          cancelLabel={tr("Продовжити редагування")}
+          cancelLabel={tr("Залишитися")}
           danger
           onConfirm={() => {
             setConfirmClose(false);
+            discardDrafts("create");
             onClose();
           }}
           onCancel={() => setConfirmClose(false)}

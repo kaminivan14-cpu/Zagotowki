@@ -2,7 +2,11 @@
 // Work module lands on «Активний спринт» and «Планування завдань» replaces «Завдання», so every mocked backend answers
 // tasks_sprints / tasks_sprint_data / tasks_sprint_history / tasks_sprint_move_preview (four open sprints from `today`,
 // open rows in the active sprint, Backlog rows without a sprint).
-export const isStage4 = name => ['tasks_sprints', 'tasks_sprint_data', 'tasks_sprint_history', 'tasks_sprint_move_preview'].includes(name)
+// Stage 5 (РБ-055 … РБ-070) reads answer like a backend without a running timer / extra directories: tasks_timer_current
+// (no open session), tasks_people (none — the card falls back to the assignable people), tasks_roles (no role directory).
+// Stage 5 reads a mock answers with null: the client falls back (no timer, no people directory, local view preferences, no pop-ups)
+export const STAGE5_READS = ['tasks_timer_current', 'tasks_people', 'tasks_roles', 'tasks_view_preferences', 'tasks_view_preferences_save', 'tasks_notifications_latest', 'tasks_notification_settings', 'tasks_tags', 'tasks_team']
+export const isStage4 = name => ['tasks_sprints', 'tasks_sprint_data', 'tasks_sprint_history', 'tasks_sprint_move_preview', ...STAGE5_READS].includes(name)
 export function mockSprints(today = '2030-10-02') {
  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7))
  return [0, 1, 2, 3].map(i => {
@@ -32,6 +36,7 @@ export function sprintRows(items = []) {
  })
 }
 export function stage4Data(name, args = {}, { items = [], today = '2030-10-02', employeeId = 6, zone = 'Europe/Warsaw', assignees, departments } = {}) {
+ if (STAGE5_READS.includes(name)) return null
  const sprints = mockSprints(today)
  if (name === 'tasks_sprints') return { today, now: `${today}T09:00:00Z`, zone, current_month: sprints[0].month_start, current_sprint_id: 1, sprints }
  if (name === 'tasks_sprint_data') {

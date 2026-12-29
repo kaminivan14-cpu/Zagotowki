@@ -1,28 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { tr } from "../../i18n/runtime";
 import { supabase } from "../../supabase";
 import TasksButton from "./ui/TasksButton";
 import TasksIcon from "./ui/TasksIcon";
 import TasksConfirmationDialog from "./ui/TasksConfirmationDialog";
 import { instantLabel } from "../dateTime";
-// Multi-file attachments (РБ-014) on the existing private bucket. Upload → file_register (server verifies
-// object, MIME and size and records the activity event) → list with preview/open/remove. Each file
-// tracks its own state; a retry re-registers the already uploaded object without duplicating it.
-const attachmentLimit = 20971520;
-const attachmentAccept = ".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xlsx,.xls,.docx,.doc";
-const allowed = [
-  "application/pdf",
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "text/plain",
-  "text/csv",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  // Legacy Word / Excel (RB-014, D-26); the server checks the same list against the bucket configuration.
-  "application/msword",
-  "application/vnd.ms-excel",
-];
+import { ATTACHMENT_ACCEPT, BUCKET, fileProblem, namedScreenshot, uploadObject, currentUserId, openTaskFile } from "../attachments";
+// Multi-file attachments (РБ-014 / РБ-066). Each file has its own row: progress of the upload, then the server check
+// (file_register verifies object, type and the 5 MB limit and records the activity event), or a clear reason when it was
+// refused (too large, type not allowed). One refused file never stops the others. A retry re-registers the uploaded
+// object without uploading it again. `upload(files)` (ref) is used by the card for drag-and-drop and pasted screenshots;
+// it resolves with the registered files [{ id, name }].
 const formatSize = (bytes) =>
   bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`;
 const isImage = (mime) => ["image/jpeg", "image/png", "image/webp"].includes(mime);
@@ -31,7 +19,7 @@ function Thumbnail({ objectKey }) {
   useEffect(() => {
     let live = true;
     supabase.storage
-      .from("tasks-private")
+      .from(BUCKET)
       .createSignedUrl(objectKey, 300)
       .then(({ data }) => {
         if (live && data?.signedUrl) setUrl(data.signedUrl);
@@ -44,8 +32,9 @@ function Thumbnail({ objectKey }) {
   return url ? <img src={url} alt="" className="task-attachment-thumb" /> : <TasksIcon name="image" size={22} />;
 }
 // `registerFile` / `removeFile` (optional) let a recurring template reuse this component (D-63); a task uses the defaults.
-export default function TaskAttachments({ task, attachments, canAttach, run, busy, zone, registerFile, removeFile }) {
-  const input = useRef(null);
+const TaskAttachments = forwardRef(function TaskAttachments({ task, attachments, canAttach, run, busy, zone, registerFile, removeFile, dragging = false }, ref) {
+  const input = useRef(null),
+    chain = useRef(Promise.resolve());
   const [queue, setQueue] = useState([]),
     [removing, setRemoving] = useState(null),
     [error, setError] = useState("");
@@ -70,57 +59,80 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachments.map((a) => a.id).join(",")]);
-  // Open and download both pass the server read check (tasks_file) before a short-lived signed URL is issued.
   async function openFile(file, download = false) {
     setError("");
-    const { data, error: rpcError } = await supabase.rpc("tasks_file", { p_id: file.id });
-    if (rpcError || !data) return setError(tr("Файл недоступний"));
-    const { data: signed, error: signError } = await supabase.storage
-      .from("tasks-private")
-      .createSignedUrl(data.object_key, 60, download ? { download: file.name } : undefined);
-    if (signError) return setError(download ? tr("Не вдалося завантажити файл") : tr("Не вдалося відкрити файл"));
-    window.open(signed.signedUrl, "_blank", "noopener,noreferrer");
-  }
-  async function register(item) {
-    const saved = registerFile ? await registerFile(item.payload) : await run("file_register", item.payload);
-    if (saved) setQueue((q) => q.filter((x) => x.key !== item.key));
-    else setQueue((q) => q.map((x) => (x.key === item.key ? { ...x, state: "failed" } : x)));
-  }
-  async function upload(files) {
-    setError("");
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    for (const file of files) {
-      const key = crypto.randomUUID();
-      if (file.size > attachmentLimit || file.size < 1 || (file.type && !allowed.includes(file.type))) {
-        setQueue((q) => [...q, { key, name: file.name, state: "rejected" }]);
-        continue;
-      }
-      setQueue((q) => [...q, { key, name: file.name, state: "uploading" }]);
-      try {
-        const objectKey = `${user.id}/${key}`;
-        const { error: uploadError } = await supabase.storage.from("tasks-private").upload(objectKey, file, { upsert: false });
-        if (uploadError) throw uploadError;
-        const payload = { id: key, object_key: objectKey, name: file.name, mime: file.type || "application/octet-stream", size_bytes: file.size, ...(registerFile ? {} : { task_id: task.id }) };
-        const item = { key, name: file.name, state: "registering", payload };
-        setQueue((q) => q.map((x) => (x.key === key ? item : x)));
-        await register(item);
-      } catch {
-        setQueue((q) => q.map((x) => (x.key === key ? { ...x, state: "upload_failed" } : x)));
-      }
+    try {
+      await openTaskFile(file, download);
+    } catch {
+      setError(download ? tr("Не вдалося завантажити файл") : tr("Файл недоступний"));
     }
   }
+  const patch = (key, values) => setQueue((q) => q.map((x) => (x.key === key ? { ...x, ...values } : x)));
+  // registrations go one after another (the module runs one command at a time); uploads run in parallel
+  function register(item) {
+    const next = chain.current.then(async () => {
+      patch(item.key, { state: "registering" });
+      let reason = null;
+      const saved = registerFile
+        ? await registerFile(item.payload)
+        : await run("file_register", item.payload, { onError: (e) => (reason = e) });
+      if (saved) {
+        setQueue((q) => q.filter((x) => x.key !== item.key));
+        return { id: item.payload.id, name: item.payload.name };
+      }
+      patch(item.key, { state: /ATTACHMENT_TOO_LARGE/.test(reason?.message || "") ? "too_large" : /ATTACHMENT_TYPE/.test(reason?.message || "") ? "type" : "failed" });
+      return null;
+    });
+    chain.current = next.catch(() => null);
+    return next;
+  }
+  async function upload(list) {
+    setError("");
+    const files = [...(list || [])].map((f) => namedScreenshot(f));
+    if (!files.length) return [];
+    const uid = await currentUserId();
+    const jobs = files.map(async (file) => {
+      const key = crypto.randomUUID(),
+        problem = fileProblem(file);
+      if (problem) {
+        setQueue((q) => [...q, { key, name: file.name, size: file.size, state: problem }]);
+        return null;
+      }
+      setQueue((q) => [...q, { key, name: file.name, size: file.size, state: "uploading", progress: 0 }]);
+      const objectKey = `${uid}/${key}`;
+      try {
+        await uploadObject(file, objectKey, (p) => patch(key, { progress: p }));
+      } catch (e) {
+        patch(key, { state: e?.tooLarge ? "too_large" : "upload_failed" });
+        return null;
+      }
+      const payload = { id: key, object_key: objectKey, name: file.name, mime: file.type, size_bytes: file.size, ...(registerFile ? {} : { task_id: task.id }) };
+      patch(key, { payload });
+      return register({ key, payload });
+    });
+    return (await Promise.all(jobs)).filter(Boolean);
+  }
+  useImperativeHandle(ref, () => ({ upload }));
   const states = {
     uploading: tr("Завантаження…"),
     registering: tr("Збереження…"),
     failed: tr("Не вдалося зберегти файл"),
     upload_failed: tr("Не вдалося завантажити файл"),
-    rejected: tr("Непідтримуваний тип або розмір понад 20 МБ"),
+    too_large: tr("Файл більший за 5 МБ — не завантажено"),
+    type: tr("Тип файлу не дозволений — не завантажено"),
+    empty: tr("Порожній файл — не завантажено"),
   };
+  const failed = (s) => ["failed", "upload_failed", "too_large", "type", "empty"].includes(s);
   return (
     // РБ-030: no attachments → one compact line «Вкладень поки немає — Додати файли»
-    <div className={`task-attachments ${!attachments.length && !queue.length && !error ? "is-empty" : ""}`.trim()}>
+    <div
+      className={`task-attachments ${!attachments.length && !queue.length && !error ? "is-empty" : ""} ${dragging && canAttach ? "is-drop-target" : ""}`.trim()}
+    >
+      {dragging && canAttach && (
+        <p className="task-attachment-drop" role="status">
+          <TasksIcon name="paperclip" size={16} /> {tr("Відпустіть файли, щоб додати їх до завдання (до 5 МБ кожен)")}
+        </p>
+      )}
       {error && (
         <p role="alert" className="tk-inline-error">
           {error}
@@ -157,21 +169,28 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
           </li>
         ))}
         {queue.map((q) => (
-          <li key={q.key} className={`task-attachment task-attachment-${q.state}`}>
+          <li key={q.key} className={`task-attachment task-attachment-${q.state}`} data-state={q.state}>
             <span className="task-attachment-preview" aria-hidden="true">
-              <TasksIcon name={q.state.includes("fail") || q.state === "rejected" ? "alert" : "spinner"} size={20} className={["uploading", "registering"].includes(q.state) ? "tk-spin" : ""} />
+              <TasksIcon name={failed(q.state) ? "alert" : "spinner"} size={20} className={["uploading", "registering"].includes(q.state) ? "tk-spin" : ""} />
             </span>
             <span className="task-attachment-info">
               <span className="task-attachment-name">{q.name}</span>
-              <small role={q.state.includes("fail") || q.state === "rejected" ? "alert" : "status"}>{states[q.state]}</small>
+              {q.state === "uploading" && (
+                <progress className="task-attachment-progress" max={1} value={q.progress || 0} aria-label={tr("Завантаження {name}", { name: q.name })} />
+              )}
+              <small role={failed(q.state) ? "alert" : "status"}>
+                {states[q.state]}
+                {q.state === "uploading" && ` ${Math.round((q.progress || 0) * 100)}%`}
+                {q.size != null && ` · ${formatSize(q.size)}`}
+              </small>
             </span>
             <span className="task-attachment-actions">
-              {q.state === "failed" && (
+              {q.state === "failed" && q.payload && (
                 <TasksButton size="sm" onClick={() => register(q)} disabled={busy}>
                   {tr("Повторити")}
                 </TasksButton>
               )}
-              {(q.state.includes("fail") || q.state === "rejected") && (
+              {failed(q.state) && (
                 <TasksButton size="sm" variant="ghost" icon="close" iconOnly onClick={() => setQueue((list) => list.filter((x) => x.key !== q.key))}>
                   {tr("Прибрати")}
                 </TasksButton>
@@ -183,14 +202,14 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
       {canAttach && (
         <div className="task-attachment-add">
           <TasksButton size="sm" icon="paperclip" disabled={busy} onClick={() => input.current?.click()}>
-            {tr("Додати файли (до 20 МБ)")}
+            {tr("Додати файли (до 5 МБ)")}
           </TasksButton>
           <input
             ref={input}
             hidden
             type="file"
             multiple
-            accept={attachmentAccept}
+            accept={ATTACHMENT_ACCEPT}
             aria-label={tr("Файли для завантаження")}
             onChange={(e) => {
               const files = [...(e.target.files || [])];
@@ -198,7 +217,9 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
               if (files.length) void upload(files);
             }}
           />
-          <small className="tk-muted">PDF, JPG, PNG, WebP, TXT, CSV, DOC, DOCX, XLS, XLSX</small>
+          <small className="tk-muted">
+            PDF, JPG, PNG, WebP, TXT, CSV, DOC, DOCX, XLS, XLSX · {tr("перетягніть файли сюди або вставте скриншот (Ctrl+V)")}
+          </small>
         </div>
       )}
       {removing && (
@@ -217,4 +238,5 @@ export default function TaskAttachments({ task, attachments, canAttach, run, bus
       )}
     </div>
   );
-}
+});
+export default TaskAttachments;

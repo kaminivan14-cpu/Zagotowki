@@ -2,12 +2,11 @@ import TaskResult from "../admin/TaskResult";
 // TODO: Replaced by TaskStatusControl (Stage 3, РБ-030 / РБ-032): start / «Позначити виконаним» became status steps.
 // import TaskActions from "./TaskActions";
 import TaskStatusControl from "./TaskStatusControl";
-import DateTimeInput from "./DateTimeInput";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import TasksDialog from "./ui/TasksDialog";
 import { read, errorText } from "../client";
-import { duration, priorities, categoryName } from "../labels.uk";
-import { instantLabel, localToInstant } from "../dateTime";
+import { priorities, categoryName } from "../labels.uk";
+import { instantLabel } from "../dateTime";
 import { tr } from "../../i18n/runtime";
 import { useLocale } from "../../i18n/useLocale";
 import TasksButton from "./ui/TasksButton";
@@ -15,29 +14,48 @@ import TasksIcon from "./ui/TasksIcon";
 import TasksDropdownMenu from "./ui/TasksDropdownMenu";
 import TasksConfirmationDialog from "./ui/TasksConfirmationDialog";
 import TasksStateMessage from "./ui/TasksStateMessage";
+import TasksDateTimePicker from "./ui/TasksDateTimePicker";
 import PersonAvatar from "../employees/PersonAvatar";
 import TasksRecurrenceControl from "./ui/TasksRecurrenceControl";
 import { StatusBadge, PriorityBadge, CategoryBadge } from "./TaskBadges";
 import DescriptionEditor from "./DescriptionEditor";
 import SubtasksSection from "./SubtasksSection";
 import TaskAttachments from "./TaskAttachments";
+import { openTaskFile } from "../attachments";
 import CommentsSection from "./CommentsSection";
 import ActivityTimeline from "./ActivityTimeline";
 import ChecklistSection from "./ChecklistSection";
+import TimeTrackingSection from "./TimeTrackingSection";
+import DuplicateTaskDialog from "./DuplicateTaskDialog";
+import TagPicker from "./TagPicker";
+import CopyLinkFeedback from "./CopyLinkFeedback";
+import { useCopyLink } from "./useCopyLink";
+import EstimatePicker from "./EstimatePicker";
+import MultiPicker from "./MultiPicker";
+import { DepartmentChip } from "./DepartmentChips";
+import { FieldSaveState } from "./FieldSave";
+import { useFieldSave } from "./useFieldSave";
 // TODO: Replaced by the status selector (Stage 3): Backlog ↔ До виконання is an ordinary status step now.
 // import BacklogControl from "./BacklogControl";
 import DeleteTaskDialog from "./DeleteTaskDialog";
 import TaskSearchSelect from "./TaskSearchSelect";
 import "./task-workspace.css";
 import { useSprintMove } from "./useSprintMove";
-import { sprintTitle, sprintShort, localDay, deadlineOutsideSprint, isOverdue } from "../sprints";
-// One workspace for viewing and editing a task (РБ-012): header with breadcrumb/title/status/actions,
-// main column (description, subtasks, checklist, attachments, result, comments, activity) and a
-// properties column. Every previous action (start/done, plan, pause, assign, checklist, dependency,
-// cancel, comment, history paging) is still available here; saves stay explicit.
-function Section({ icon, title, count, children, id }) {
+import { sprintTitle, sprintShort, localDay, deadlineOutsideSprint, isOverdue, plannedPast } from "../sprints";
+import { useDraft, useHasDrafts, discardDrafts } from "../drafts";
+import { TimerSwitchDialog } from "../timer";
+import { useTimer, elapsedNow, useTick, LONG_RUN_SECONDS } from "../timerState";
+import { clock, formatMinutes } from "../duration";
+// One workspace for viewing and editing a task (РБ-012): header with breadcrumb/title/status/actions, main column
+// (description, subtasks, checklist, attachments, result, time, comments, activity) and a properties column.
+// Stage 5: every right-column field saves itself after a completed change (РБ-058 / У-056) — «Збережено» after the
+// server confirmed it, the reason next to the field after a refusal (the field shows the confirmed value again); the
+// card's own queue sends one field after the other with the newest task version. Text drafts (title, description,
+// comments, time form) are protected when the card is closed (РБ-068). The duplicate status on the right of the header
+// is gone (РБ-060): the chip under the title and the «Статус» field change the status.
+function Section({ icon, title, count, children, id, className = "" }) {
   return (
-    <section className="task-section" aria-labelledby={id}>
+    <section className={`task-section ${className}`.trim()} aria-labelledby={id}>
       <h3 id={id} className="task-section-title">
         <TasksIcon name={icon} size={17} className="tk-muted" />
         {title}
@@ -74,15 +92,83 @@ function CollapsibleSection({ icon, title, count, children, id }) {
     </section>
   );
 }
-function Property({ label, children, icon, id }) {
+function Property({ label, children, icon, id, save }) {
   return (
     <div className="task-prop" id={id}>
       <dt>
         {icon && <TasksIcon name={icon} size={14} />}
         {label}
+        <FieldSaveState save={save} />
       </dt>
       <dd>{children}</dd>
     </div>
+  );
+}
+// the card header timer (РБ-069): the same plate as in the app header, with pause / resume / stop; «Запустити таймер»
+// when no session of mine runs here (another task → «Зупинити його і запустити тут?»)
+function CardTimer({ t, d, context, run, busy, onError }) {
+  const { timer, received } = useTimer();
+  const mine = timer && timer.task_id === t.id ? timer : null;
+  const now = useTick(mine?.state === "running");
+  const [switching, setSwitching] = useState(false);
+  const final = ["completed", "cancelled"].includes(t.status) || t.deleted_at;
+  const assignee = t.assigned_to_employee_id === context.employee_id;
+  const act = async (action, args) => {
+    let failure = null;
+    const ok = await run(action, args, { onError: (e) => (failure = e) });
+    if (!ok && failure) onError(Object.assign(failure, { retry: () => act(action, args) }));
+    return ok;
+  };
+  if (mine) {
+    const elapsed = elapsedNow(mine, received, now),
+      long = mine.state === "running" && elapsed >= LONG_RUN_SECONDS;
+    return (
+      <span className={`task-timer-plate ${mine.state === "paused" ? "is-paused" : ""} ${long ? "is-long" : ""}`.trim()} role="group" aria-label={tr("Таймер")}>
+        <TasksIcon name={mine.state === "paused" ? "pause" : "clock"} size={15} />
+        <span className="task-timer-time" title={long ? tr("Таймер працює понад 10 годин. Перевірте, чи не забули його зупинити.") : undefined}>
+          {clock(elapsed)}
+        </span>
+        {mine.state === "paused" ? (
+          <TasksButton size="sm" variant="ghost" icon="play" disabled={busy} onClick={() => act("timer_resume", { task_id: t.id })}>
+            {tr("Продовжити")}
+          </TasksButton>
+        ) : (
+          <TasksButton size="sm" variant="ghost" icon="pause" disabled={busy} onClick={() => act("timer_pause", { task_id: t.id })}>
+            {tr("Пауза")}
+          </TasksButton>
+        )}
+        <TasksButton size="sm" variant="ghost" icon="stop" disabled={busy} onClick={() => act("timer_stop", { task_id: t.id })}>
+          {tr("Стоп")}
+        </TasksButton>
+      </span>
+    );
+  }
+  if (!assignee || final || !d.timer) return d.timer?.running ? <small className="tk-muted">{tr("Таймер запущено")}</small> : null;
+  return (
+    <>
+      <TasksButton
+        size="sm"
+        variant="ghost"
+        icon="clock"
+        disabled={busy}
+        title={tr("Таймер обліку часу; статус він не змінює.")}
+        onClick={() => (timer ? setSwitching(true) : act("timer_start", { task_id: t.id }))}
+      >
+        {tr("Запустити таймер")}
+      </TasksButton>
+      {switching && timer && (
+        <TimerSwitchDialog
+          timer={timer}
+          received={received}
+          busy={busy}
+          onCancel={() => setSwitching(false)}
+          onConfirm={async () => {
+            setSwitching(false);
+            await act("timer_start", { task_id: t.id, switch: true });
+          }}
+        />
+      )}
+    </>
   );
 }
 export default function TaskDetailsDialog({
@@ -98,20 +184,44 @@ export default function TaskDetailsDialog({
   onDeleted,
 }) {
   useLocale();
+  const scope = `card:${task.id}`;
   const [data, setData] = useState(null),
     [error, setError] = useState(""),
+    // РБ-075 / РБ-082: a link to a task the person may not read (or that does not exist) — a clear state, never its data
+    [denied, setDenied] = useState(false),
     [titleEdit, setTitleEdit] = useState(null),
     [confirm, setConfirm] = useState(null),
     [parentPicker, setParentPicker] = useState(false),
     [dependencyPicker, setDependencyPicker] = useState(false),
-    // Unplanned tasks open with the plan form ready (the planning screen relies on this); planned tasks collapse it.
-    [planning, setPlanning] = useState(!task.deepLink && !task.planned_date),
     // a refused / failed header action (timer, …): shown once, floating under the actions (no layout shift)
     [actionError, setActionError] = useState(null),
     // Stage 4: the sprint list (Спринт field, РБ-046) and the «Перенести в спринт …?» prompt after a deadline change (П-21)
     [sprints, setSprints] = useState(null),
     [sprintPrompt, setSprintPrompt] = useState(null),
+    // Stage 5: the participants' choice list, a pending close / switch to another task (РБ-068), drag-and-drop (РБ-066)
+    [directory, setDirectory] = useState(null),
+    [leaving, setLeaving] = useState(null),
+    [dragging, setDragging] = useState(false),
+    [duplicating, setDuplicating] = useState(false),
+    link = useCopyLink(),
     [now] = useState(() => Date.now());
+  const attachments = useRef(null),
+    dragDepth = useRef(0);
+  const fs = {
+    priority: useFieldSave(),
+    assignee: useFieldSave(),
+    deadline: useFieldSave(),
+    planned: useFieldSave(),
+    estimate: useFieldSave(),
+    category: useFieldSave(),
+    departments: useFieldSave(),
+    participants: useFieldSave(),
+    // Stage 5 (РБ-077)
+    tags: useFieldSave(),
+    sprint: useFieldSave(),
+    parent: useFieldSave(),
+    status: useFieldSave(),
+  };
   useEffect(() => {
     let alive = true;
     read("tasks_sprints")
@@ -123,6 +233,15 @@ export default function TaskDetailsDialog({
   }, [revision]);
   useEffect(() => {
     let alive = true;
+    read("tasks_people")
+      .then((r) => alive && setDirectory(Array.isArray(r) ? r : null))
+      .catch(() => alive && setDirectory(null)); // a server without Stage 5: the assignable people are offered instead
+    return () => {
+      alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    let alive = true;
     read("tasks_details", { p_task: task.id })
       .then((d) => {
         if (alive) {
@@ -131,7 +250,10 @@ export default function TaskDetailsDialog({
         }
       })
       .catch((e) => {
-        if (alive) setError(errorText(e));
+        if (alive) {
+          setError(errorText(e));
+          setDenied(e?.code === "42501" || /TASKS_DENIED|TASK_NOT_FOUND/.test(String(e?.message || "")));
+        }
       });
     return () => {
       alive = false;
@@ -150,6 +272,8 @@ export default function TaskDetailsDialog({
     events: [],
     progress: null,
     parent: null,
+    departments: null,
+    participants: null,
     ...data,
   };
   const t = d?.task,
@@ -163,27 +287,54 @@ export default function TaskDetailsDialog({
     // tasks_details before 202611190001 has no separate checklist rights: the edit right applied.
     canChecklist = perms.checklist ?? editable,
     canToggle = perms.checklist_toggle ?? !t?.deleted_at;
+  // ---- the card's save queue: one field after the other, always with the newest version of the task (РБ-058) ----------
+  const version = useRef(0),
+    chain = useRef(Promise.resolve());
+  useEffect(() => {
+    if (t && t.version > version.current) version.current = t.version;
+  }, [t]);
+  const persist = (action, build, opts) => {
+    const next = chain.current.then(async () => {
+      const result = await run(action, build(version.current), opts);
+      if (result && typeof result === "object" && Number(result.version) > version.current && Number(result.id) === Number(t.id)) version.current = Number(result.version);
+      return result;
+    });
+    chain.current = next.catch(() => null);
+    return next;
+  };
+  // `optimistic` / `server`: the field shows the chosen value while it is saved (and the confirmed one after a refusal)
+  const saveField = (field, action, fields, optimistic, server) =>
+    fs[field].track((opts) => persist(action, (v) => ({ task_id: t.id, version: v, ...fields }), opts), optimistic, server);
+  // ---- close / leave with drafts (РБ-068) ---------------------------------------------------------------------------------
+  const dirty = useHasDrafts(scope);
+  const leave = (action) => (dirty ? setLeaving(() => action) : action());
+  const requestClose = () => leave(onClose);
+  useDraft(scope, titleEdit !== null && t && titleEdit.trim() !== t.title);
   // Secondary / destructive task actions of the «⋯» menu (closing is the dialog's × only). Cancelling is a status now
   // (selector, П-9); deleting is refused by the server only while a timer runs on the task.
   const menuItems = t
     ? [
+        !t.deleted_at && (context.capabilities.includes("tasks.create.self") || context.capabilities.includes("tasks.assign"))
+          ? { label: tr("Дублювати"), icon: "copy", onSelect: () => setDuplicating(true) }
+          : null,
+        // РБ-075: the task's own address (the server checks access when it is opened)
+        !t.deleted_at ? { label: tr("Копіювати посилання"), icon: "link", onSelect: () => void link.copy(t) } : null,
         perms.delete && !t.deleted_at && !d.timer?.running
           ? { label: tr("Видалити завдання"), icon: "trash", danger: true, onSelect: () => setConfirm("delete") }
           : null,
       ].filter(Boolean)
     : [];
   const checklistOpen = d ? d.checklist.filter((c) => !c.completed).length : 0;
-  // «Додатковий час не буде записано» only when no time was ever recorded on the task (no timer session)
-  const timeRecorded = Boolean(d?.timer ? d.timer.sessions > 0 : Number(t?.actual_minutes) > 0);
+  // «Додатковий час не буде записано» only when no time was ever recorded on the task (no timer session, no entry)
+  const timeRecorded = Boolean(d?.time ? d.time.actual_seconds > 0 : d?.timer ? d.timer.sessions > 0 : Number(t?.actual_minutes) > 0);
   // РБ-050 / У-031: the shared overdue rule — never Done, Cancelled, On hold or Backlog
   const overdue = Boolean(t && !t.deleted_at && isOverdue(t, now));
   const sprintList = sprints?.sprints || [],
     sprintsById = new Map(sprintList.map((s) => [s.id, s])),
     currentSprint = d?.sprint || (t?.sprint_id ? sprintsById.get(t.sprint_id) : null);
   const move = useSprintMove({ run, sprints: sprintList, today: sprints?.today, zone: context.settings.company_timezone, rowsById: t ? new Map([[t.id, t]]) : new Map() });
-  // the assignee starts / stops the timer; a timer still running on a closed task can always be stopped (status changes
-  // never stop it, У-023)
-  const timerAllowed = Boolean(t && t.assigned_to_employee_id === context.employee_id && d.timer && (!final || d.timer.mine));
+  // РБ-061: the same move flow for each subtask (by its own id and version)
+  const childMove = useSprintMove({ run, sprints: sprintList, today: sprints?.today, zone: context.settings.company_timezone, rowsById: new Map((d?.children || []).map((c) => [c.id, c])) });
   const goTo = (id) => {
     const el = document.getElementById(id);
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -202,30 +353,17 @@ export default function TaskDetailsDialog({
   // opts.confirm: Stage 4 (У-039) — the deadline is cleared on the way to Backlog only after confirmation
   const changeStatus = async (status, reason, opts, target = t) => {
     let failure = null;
-    const ok = await run("status", { task_id: target.id, version: target.version, status, ...(reason ? { reason } : {}), ...(opts?.confirm ? { confirm: true } : {}) }, { onError: (e) => (failure = e) });
+    const build = (v) => ({ task_id: target.id, version: target.id === t.id ? v : target.version, status, ...(reason ? { reason } : {}), ...(opts?.confirm ? { confirm: true } : {}) });
+    const ok = await persist("status", build, { onError: (e) => (failure = e) });
     return ok ? null : failure || new Error("PENDING_OPERATION");
   };
-  const runInline = async (action, args) => {
-    setActionError(null);
-    let failure = null;
-    const ok = await run(action, args, { onError: (e) => (failure = e) });
-    if (!ok && failure) setActionError(Object.assign(failure, { retry: () => runInline(action, args) }));
-    return ok;
-  };
-  const update = (fields) =>
-    run("update", { task_id: t.id, version: t.version, ...fields });
-  const open = (child) => onDetails?.({ id: child.id, title: child.title });
-  const deadlineForm = async (e) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    let deadline;
-    try {
-      deadline = f.get("deadline") ? localToInstant(f.get("deadline"), zone) : null; // Stage 4: a sprint task may have none
-    } catch (err) {
-      setError(errorText(err));
-      return;
-    }
-    const result = await update({ deadline_at: deadline });
+  const update = (fields) => persist("update", (v) => ({ task_id: t.id, version: v, ...fields }));
+  const open = (child) => leave(() => onDetails?.({ id: child.id, title: child.title }));
+  // pasted / dropped files: attachments of this task; a reference for the text they were pasted into
+  const uploadFiles = async (files) => (attachments.current ? attachments.current.upload(files) : []);
+  const openAttachment = (id) => openTaskFile({ id }).catch(() => setError(tr("Файл недоступний")));
+  const saveDeadline = async (deadline) => {
+    const result = await saveField("deadline", "update", { deadline_at: deadline }, deadline, t.deadline_at);
     // П-21: a deadline in another month offers the move («Так» / «Залишити»); the task never moves by itself
     if (result && deadline && currentSprint && result.status !== "backlog" && !["completed", "cancelled"].includes(result.status)) {
       const day = localDay(deadline, zone);
@@ -243,21 +381,75 @@ export default function TaskDetailsDialog({
       }
     }
   };
+  // ---- drag-and-drop anywhere on the card, screenshot paste outside the text editors (РБ-066) ------------------------
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  const dropProps = perms.attach
+    ? {
+        onDragEnter: (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          dragDepth.current++;
+          setDragging(true);
+        },
+        onDragOver: (e) => hasFiles(e) && e.preventDefault(),
+        onDragLeave: (e) => {
+          if (!hasFiles(e)) return;
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (!dragDepth.current) setDragging(false);
+        },
+        onDrop: (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          dragDepth.current = 0;
+          setDragging(false);
+          const files = [...e.dataTransfer.files];
+          if (files.length) {
+            goTo("task-section-attachments");
+            void uploadFiles(files);
+          }
+        },
+        onPaste: (e) => {
+          if (e.target.closest?.("input, textarea, [contenteditable='true']")) return;
+          const files = [...(e.clipboardData?.files || [])];
+          if (!files.length) return;
+          e.preventDefault();
+          goTo("task-section-attachments");
+          void uploadFiles(files);
+        },
+      }
+    : {};
+  const peopleOptions = (directory || people).map((p) => ({ id: p.id, label: p.name }));
+  const departmentOptions = (context.departments || []).filter((x) => x.active !== false).map((x) => ({ id: x.id, label: x.name }));
+  const departments = d?.departments ?? (d?.task_department ? [d.task_department] : []);
+  const participants = d?.participants || [];
+  const plannedValue = t?.planned_for_date ? { date: t.planned_for_date, time: t.planned_for_time ? String(t.planned_for_time).slice(0, 5) : null } : null;
+  const plannedLate = Boolean(t && plannedPast(t, zone, now));
+  const canPlan = Boolean(perms.planned_for ?? editable) && !final;
+  const generated = t && (t.recurring_template_id || ["recurring", "process"].includes(t.source_type));
   return (
     <TasksDialog
       plain
       size="wide"
       title={t?.title || task.title}
-      onClose={onClose}
+      onClose={requestClose}
       busy={busy}
       className="task-workspace-dialog"
     >
-      {error && (
+      {error && !(denied && !data) && (
         <p role="alert" className="tk-inline-error">
           {error}
         </p>
       )}
-      {d?.deleted ? (
+      <CopyLinkFeedback state={link.state} onClose={link.clear} />
+      {denied && !data ? (
+        <TasksStateMessage
+          kind="empty"
+          title={tr("Завдання недоступне")}
+          text={tr("Завдання #{id} не знайдено або у вас немає до нього доступу. Якщо воно потрібне, зверніться до автора або свого керівника.", { id: task.id })}
+          onAction={requestClose}
+          actionLabel={tr("До списку")}
+        />
+      ) : d?.deleted ? (
         // РБ-020: a notification about a deleted task opens this state instead of an error.
         <TasksStateMessage
           kind="empty"
@@ -267,7 +459,7 @@ export default function TaskDetailsDialog({
       ) : !t ? (
         !error && <TasksStateMessage kind="loading" />
       ) : (
-        <div className="task-workspace">
+        <div className={`task-workspace ${dragging ? "is-dragging" : ""}`.trim()} {...dropProps}>
           <header className="task-workspace-head">
             {/* РБ-030 row 1: number + title on the left, the actions on the right in the same row */}
             <div className="task-workspace-titlebar">
@@ -298,7 +490,13 @@ export default function TaskDetailsDialog({
                     required
                     autoFocus
                     onChange={(e) => setTitleEdit(e.target.value)}
-                    onKeyDown={(e) => e.key === "Escape" && setTitleEdit(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setTitleEdit(null);
+                      }
+                    }}
                   />
                   <TasksButton size="sm" variant="primary" type="submit" disabled={busy}>
                     {tr("Зберегти")}
@@ -319,31 +517,8 @@ export default function TaskDetailsDialog({
                 </h2>
               )}
               <div className="task-workspace-actions" role="group" aria-label={tr("Дії із завданням")}>
-                {!t.deleted_at && (
-                  <TaskStatusControl
-                    mode="next"
-                    task={t}
-                    perms={perms}
-                    busy={busy}
-                    checklistOpen={checklistOpen}
-                    timeRecorded={timeRecorded}
-                    onSubmit={changeStatus}
-                    errorAction={errorAction}
-                  />
-                )}
-                {timerAllowed && (
-                  <TasksButton
-                    size="sm"
-                    variant={d.timer?.mine ? "primary" : "ghost"}
-                    icon="clock"
-                    disabled={busy}
-                    aria-pressed={Boolean(d.timer?.mine)}
-                    title={tr("Таймер обліку часу; статус він не змінює.")}
-                    onClick={() => runInline(d.timer?.mine ? "timer_stop" : "timer_start", { task_id: t.id, version: t.version })}
-                  >
-                    {d.timer?.mine ? tr("Зупинити таймер") : tr("Запустити таймер")}
-                  </TasksButton>
-                )}
+                {/* РБ-060: no status here any more — the chip under the title and the «Статус» field change it */}
+                <CardTimer t={t} d={d} context={context} run={run} busy={busy} onError={setActionError} />
                 {menuItems.length > 0 && <TasksDropdownMenu label={tr("Дії із завданням")} items={menuItems} />}
                 {actionError && (
                   <div className="task-header-error" role="alert">
@@ -412,9 +587,13 @@ export default function TaskDetailsDialog({
               >
                 <DescriptionEditor
                   value={t.description}
+                  format={t.description_format || "plain"}
                   canEdit={editable}
                   busy={busy}
-                  onSave={(description) => update({ description })}
+                  scope={scope}
+                  onPasteFiles={perms.attach ? uploadFiles : undefined}
+                  onOpenAttachment={openAttachment}
+                  onSave={(description) => update({ description, description_format: "markdown" })}
                 />
               </Section>
               <Section
@@ -441,6 +620,8 @@ export default function TaskDetailsDialog({
                   onStatus={t.deleted_at ? undefined : (child, status, reason, opts) => changeStatus(status, reason, opts, child)}
                   zone={zone}
                   sprintOf={sprints ? (child) => (child.sprint_id ? sprintShort(sprintsById.get(child.sprint_id)) : child.status === "backlog" ? tr("Беклог") : null) : undefined}
+                  sprintTargets={childMove.targets.map((s) => ({ id: s.id, label: sprintTitle(s) }))}
+                  onMoveSprint={sprints && !t.deleted_at ? (child, target) => void childMove.request([child.id], target) : undefined}
                 />
               </Section>
               {(d.checklist.length > 0 || (canChecklist && !final)) && (
@@ -468,6 +649,7 @@ export default function TaskDetailsDialog({
                 icon="paperclip"
                 title={tr("Вкладення")}
                 id="task-section-attachments"
+                className={dragging ? "is-drop-target" : ""}
                 count={d.attachments.length + (d.template_attachments?.length || 0) || null}
               >
                 {d.template_attachments?.length > 0 && (
@@ -478,12 +660,14 @@ export default function TaskDetailsDialog({
                   </div>
                 )}
                 <TaskAttachments
+                  ref={attachments}
                   task={t}
                   attachments={d.attachments}
                   canAttach={Boolean(perms.attach)}
                   run={run}
                   busy={busy}
                   zone={zone}
+                  dragging={dragging}
                 />
               </Section>
               {/* a process root has no step definition, hence no step result (РБ-039) */}
@@ -501,6 +685,11 @@ export default function TaskDetailsDialog({
                   />
                 </Section>
               )}
+              {d.time && (
+                <Section icon="clock" title={tr("Облік часу")} id="task-section-time">
+                  <TimeTrackingSection task={t} time={d.time} run={run} busy={busy} zone={zone} today={context.today} scope={scope} />
+                </Section>
+              )}
               <Section
                 icon="comment"
                 title={tr("Коментарі")}
@@ -516,6 +705,9 @@ export default function TaskDetailsDialog({
                   run={run}
                   busy={busy}
                   zone={zone}
+                  scope={scope}
+                  onPasteFiles={perms.attach ? uploadFiles : undefined}
+                  onOpenAttachment={openAttachment}
                 />
               </Section>
               <CollapsibleSection
@@ -552,19 +744,28 @@ export default function TaskDetailsDialog({
             <aside className="task-workspace-props">
               <dl className="task-props">
                 <Property label={tr("Статус")} icon="flag">
-                  <StatusBadge
-                    status={t.status}
-                    deleted={Boolean(t.deleted_at)}
-                  />
-                  {d.timer?.running && <small className="tk-muted">{tr("Таймер запущено")}</small>}
+                  {t.deleted_at ? (
+                    <StatusBadge status={t.status} deleted />
+                  ) : (
+                    <TaskStatusControl
+                      task={t}
+                      perms={perms}
+                      busy={busy}
+                      overdue={overdue}
+                      checklistOpen={checklistOpen}
+                      timeRecorded={timeRecorded}
+                      onSubmit={changeStatus}
+                      errorAction={errorAction}
+                      className="task-prop-status"
+                    />
+                  )}
                 </Property>
-                <Property label={tr("Пріоритет")} icon="arrowUp">
+                <Property label={tr("Пріоритет")} icon="arrowUp" save={fs.priority}>
                   {editable ? (
                     <select
                       aria-label={tr("Пріоритет")}
-                      value={t.priority}
-                      disabled={busy}
-                      onChange={(e) => update({ priority: e.target.value })}
+                      value={fs.priority.shown(t.priority)}
+                      onChange={(e) => void saveField("priority", "update", { priority: e.target.value }, e.target.value, t.priority)}
                     >
                       {Object.entries(priorities).map(([k, v]) => (
                         <option key={k} value={k}>
@@ -576,20 +777,13 @@ export default function TaskDetailsDialog({
                     <PriorityBadge priority={t.priority} />
                   )}
                 </Property>
-                <Property label={tr("Виконавець")} icon="user" id="task-prop-assignee">
+                <Property label={tr("Виконавець")} icon="user" id="task-prop-assignee" save={fs.assignee}>
                   {/* РБ-038: same rule as any task (process steps included); the server refuses only while a timer runs */}
                   {perms.assign && !final && !d.timer?.running ? (
                     <select
                       aria-label={tr("Новий виконавець")}
-                      value={t.assigned_to_employee_id ?? ""}
-                      disabled={busy}
-                      onChange={(e) =>
-                        run("assign", {
-                          task_id: t.id,
-                          version: t.version,
-                          assigned_to_employee_id: Number(e.target.value),
-                        })
-                      }
+                      value={fs.assignee.shown(t.assigned_to_employee_id) ?? ""}
+                      onChange={(e) => void saveField("assignee", "assign", { assigned_to_employee_id: Number(e.target.value) }, Number(e.target.value), t.assigned_to_employee_id)}
                     >
                       {t.assigned_to_employee_id == null && (
                         <option value="" disabled>
@@ -601,7 +795,7 @@ export default function TaskDetailsDialog({
                       ) &&
                         d.assignee && (
                           <option value={t.assigned_to_employee_id}>
-                            {d.assignee.name}
+                            {d.assignee.name} {tr("(неактивний)")}
                           </option>
                         )}
                       {people.map((p) => (
@@ -620,6 +814,35 @@ export default function TaskDetailsDialog({
                     </span>
                   )}
                 </Property>
+                {d.participants && (
+                  <Property label={tr("Учасники")} icon="users" id="task-prop-participants" save={fs.participants}>
+                    <MultiPicker
+                      label={tr("Учасники")}
+                      value={fs.participants.shown(participants.map((p) => Number(p.id)))}
+                      selected={(() => {
+                        const ids = fs.participants.shown(participants.map((p) => Number(p.id))), all = [...participants, ...(directory || people)];
+                        return ids.map((id) => all.find((p) => Number(p.id) === Number(id))).filter(Boolean);
+                      })()}
+                      options={peopleOptions}
+                      disabled={!editable}
+                      emptyText={tr("Немає")}
+                      addLabel={tr("Змінити учасників")}
+                      renderChip={(p, remove) => (
+                        <span className={`tk-person-chip ${p.active === false ? "is-inactive" : ""}`.trim()}>
+                          <PersonAvatar person={p} size={20} />
+                          <span>{p.name}</span>
+                          {p.active === false && <small>{tr("(неактивний)")}</small>}
+                          {remove && (
+                            <button type="button" className="tk-dept-chip-remove" aria-label={tr("Прибрати учасника {name}", { name: p.name })} onClick={remove}>
+                              ×
+                            </button>
+                          )}
+                        </span>
+                      )}
+                      onChange={(ids) => void saveField("participants", "set_participants", { participant_ids: ids }, ids, participants.map((p) => Number(p.id)))}
+                    />
+                  </Property>
+                )}
                 <Property label={tr("Автор")} icon="user">
                   <span className="tk-person">
                     <PersonAvatar
@@ -629,38 +852,56 @@ export default function TaskDetailsDialog({
                     <span>{d.creator?.name || "—"}</span>
                   </span>
                 </Property>
-                <Property label={tr("Дедлайн")} icon="calendar">
-                  {editable ? (
-                    <form
-                      className="tk-form task-inline-form"
-                      onSubmit={deadlineForm}
-                    >
+                <Property label={tr("Дедлайн")} icon="calendar" save={fs.deadline}>
+                  {editable && !backlog ? (
+                    <span className={`task-deadline-field ${overdue ? "task-deadline-overdue" : ""}`.trim()}>
                       {overdue && (
                         <span className="task-deadline-overdue" title={tr("Дедлайн минув; статус не змінюється")}>
                           <TasksIcon name="clock" size={14} />
                           <span className="sr-only">{tr("прострочено")}</span>
                         </span>
                       )}
-                      <DateTimeInput
-                        key={t.deadline_at}
-                        aria-label={tr("Дедлайн")}
-                        name="deadline"
-                        type="datetime-local"
-                        defaultValue={
-                          t.deadline_at ? toLocalInput(t.deadline_at, zone) : ""
-                        }
+                      {/* Stage 4: a sprint task may have no deadline; Backlog has none (У-039) */}
+                      <TasksDateTimePicker
+                        mode="instant"
+                        label={tr("Дедлайн")}
+                        value={fs.deadline.shown(t.deadline_at)}
+                        zone={zone}
+                        today={context.today}
+                        tone={overdue ? "danger" : ""}
+                        placeholder={tr("Без дедлайну")}
+                        onChange={(v) => void saveDeadline(v)}
                       />
-                      <TasksButton type="submit" size="sm" disabled={busy}>
-                        {tr("Зберегти")}
-                      </TasksButton>
-                    </form>
+                    </span>
                   ) : (
                     <span className={overdue ? "task-deadline-overdue" : undefined}>
-                      {overdue && <TasksIcon name="clock" size={14} />} {instantLabel(t.deadline_at, zone)}
+                      {overdue && <TasksIcon name="clock" size={14} />} {t.deadline_at ? instantLabel(t.deadline_at, zone) : backlog ? tr("Без дедлайну (беклог)") : "—"}
                       {overdue && <span className="sr-only">{tr("прострочено")}</span>}
                     </span>
                   )}
                 </Property>
+                {"planned_for_date" in t && (
+                  <Property label={tr("Заплановано на")} icon="calendar" id="task-prop-planned" save={fs.planned}>
+                    {/* РБ-064 / У-059: when the work is planned; the week view follows it, sprint and overdue the deadline */}
+                    {canPlan ? (
+                      <TasksDateTimePicker
+                        mode="date-time"
+                        label={tr("Заплановано на")}
+                        value={fs.planned.shown(plannedValue)}
+                        zone={zone}
+                        today={context.today}
+                        tone={plannedLate ? "warning" : ""}
+                        placeholder={tr("Не заплановано")}
+                        onChange={(v) => void saveField("planned", "set_planned_for", { date: v?.date || null, time: v?.time || null }, v?.date ? v : null, plannedValue)}
+                      />
+                    ) : (
+                      <span className={plannedLate ? "task-planned-late" : undefined}>
+                        {plannedValue ? `${plannedValue.date.split("-").reverse().join(".")}${plannedValue.time ? ` ${plannedValue.time}` : ""}` : tr("Не заплановано")}
+                      </span>
+                    )}
+                    {plannedLate && <small className="task-planned-late-note">{tr("Запланована дата минула")}</small>}
+                  </Property>
+                )}
                 {sprints && (
                   <Property label={tr("Спринт")} icon="flag" id="task-prop-sprint">
                     <span className="task-sprint-prop">
@@ -686,59 +927,37 @@ export default function TaskDetailsDialog({
                               {sprintTitle(s)}
                             </option>
                           ))}
-                          {!backlog && !(t.recurring_template_id || ["recurring", "process"].includes(t.source_type)) && <option value="backlog">{tr("Беклог")}</option>}
+                          {!backlog && !generated && <option value="backlog">{tr("Беклог")}</option>}
                         </select>
                       )}
                     </span>
                   </Property>
                 )}
-                <Property label={tr("Орієнтовний час")} icon="clock">
+                <Property label={tr("Орієнтовний час")} icon="clock" save={fs.estimate}>
                   {editable ? (
-                    <form
-                      className="tk-form task-inline-form"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const v = new FormData(e.currentTarget).get("minutes");
-                        void update({
-                          estimated_minutes: v ? Number(v) : null,
-                        });
-                      }}
-                    >
-                      <input
-                        name="minutes"
-                        type="number"
-                        min="1"
-                        max="525600"
-                        aria-label={tr("Орієнтовний час, хв")}
-                        defaultValue={t.estimated_minutes || ""}
-                        key={t.estimated_minutes}
-                      />
-                      <TasksButton type="submit" size="sm" disabled={busy}>
-                        {tr("Зберегти")}
-                      </TasksButton>
-                    </form>
+                    <EstimatePicker value={fs.estimate.shown(t.estimated_minutes)} onChange={(m) => void saveField("estimate", "update", { estimated_minutes: m }, m, t.estimated_minutes)} />
                   ) : (
-                    duration(t.estimated_minutes)
+                    <span>{t.estimated_minutes == null ? tr("Не вказано") : formatMinutes(t.estimated_minutes)}</span>
                   )}
-                  <small className="tk-muted">
-                    {tr("Фактично")}: {duration(t.actual_minutes)}
-                  </small>
                 </Property>
-                <Property label={tr("Категорія")} icon="category">
+                <Property label={tr("Категорія")} icon="category" save={fs.category}>
                   {editable ? (
                     <select
                       aria-label={tr("Категорія")}
-                      value={t.category_id || ""}
-                      disabled={busy}
+                      value={fs.category.shown(t.category_id) || ""}
                       onChange={(e) =>
-                        update({
-                          category_id: e.target.value
-                            ? Number(e.target.value)
-                            : null,
-                        })
+                        void saveField("category", "update", {
+                          category_id: e.target.value ? Number(e.target.value) : null,
+                        }, e.target.value ? Number(e.target.value) : null, t.category_id)
                       }
                     >
                       <option value="">{tr("Без категорії")}</option>
+                      {/* У-055: an inactive category already on the task stays visible, but is not offered again */}
+                      {t.category_id && !context.categories.some((c) => c.id === t.category_id) && (
+                        <option value={t.category_id} disabled>
+                          {categoryName(t.category_id, categories)} {tr("(неактивний)")}
+                        </option>
+                      )}
                       {context.categories.map((c) => (
                         <option key={c.id} value={c.id}>
                           {categoryName(c.id, context.categories)}
@@ -749,45 +968,48 @@ export default function TaskDetailsDialog({
                     categoryName(t.category_id, categories)
                   )}
                 </Property>
-                <Property label={tr("Відділ")} icon="category" id="task-prop-department">
-                  {/* РБ-034: optional; archived departments stay visible «(архів)» but cannot be newly chosen */}
-                  {editable ? (
-                    <select
-                      aria-label={tr("Відділ")}
-                      value={t.task_department_id ?? ""}
-                      disabled={busy}
-                      onChange={(e) =>
-                        void runInline("set_department", {
-                          task_id: t.id,
-                          version: t.version,
-                          department_id: e.target.value ? Number(e.target.value) : null,
-                        })
-                      }
-                    >
-                      <option value="">{tr("Не вказано")}</option>
-                      {d.task_department?.archived && (
-                        <option value={d.task_department.id} disabled>
-                          {d.task_department.name} {tr("(архів)")}
-                        </option>
-                      )}
-                      {(context.departments || [])
-                        .filter((dep) => dep.active !== false)
-                        .map((dep) => (
-                          <option key={dep.id} value={dep.id}>
-                            {dep.name}
-                          </option>
-                        ))}
-                    </select>
+                <Property label={tr("Відділи")} icon="category" id="task-prop-department" save={fs.departments}>
+                  {/* РБ-062 / РБ-057: several departments, palette chips; inactive ones stay «(неактивний)» but are not offered */}
+                  {d.departments ? (
+                    <MultiPicker
+                      label={tr("Відділи")}
+                      value={fs.departments.shown(departments.map((x) => Number(x.id)))}
+                      selected={(() => {
+                        const ids = fs.departments.shown(departments.map((x) => Number(x.id))), all = [...departments, ...(context.department_directory || context.departments || [])];
+                        return ids.map((id) => all.find((x) => Number(x.id) === Number(id))).filter(Boolean);
+                      })()}
+                      options={departmentOptions}
+                      disabled={!editable}
+                      addLabel={tr("Змінити відділи")}
+                      renderChip={(x, remove) => <DepartmentChip department={x} onRemove={remove} />}
+                      onChange={(ids) => void saveField("departments", "set_departments", { department_ids: ids }, ids, departments.map((x) => Number(x.id)))}
+                    />
                   ) : d.task_department ? (
-                    <span>
-                      {d.task_department.name}
-                      {d.task_department.archived && ` ${tr("(архів)")}`}
-                    </span>
+                    <DepartmentChip department={d.task_department} />
                   ) : (
                     <span className="tk-muted">{tr("Не вказано")}</span>
                   )}
                 </Property>
-                <Property label={tr("Батьківське завдання")} icon="subtask">
+                {/* РБ-077 «Теги»: several, chosen from the active ones or created by name + Enter (tags.create); not inherited by subtasks */}
+                {Array.isArray(d.tags) && (
+                  <Property label={tr("Теги")} icon="category" id="task-prop-tags" save={fs.tags}>
+                    <TagPicker
+                      value={fs.tags.shown(d.tags.map((x) => Number(x.id)))}
+                      tags={context.tags || []}
+                      directory={[...(context.tag_directory || []), ...d.tags]}
+                      disabled={!(perms.tags ?? editable) || final}
+                      canCreate={Boolean(perms.tag_create)}
+                      onCreate={async (name) => {
+                        let failure = null;
+                        const tag = await run("tag_create", { name }, { onError: (e) => (failure = e) });
+                        if (!tag) throw new Error(errorText(failure || new Error("PENDING_OPERATION")));
+                        return tag;
+                      }}
+                      onChange={(ids) => void saveField("tags", "set_tags", { tag_ids: ids }, ids, d.tags.map((x) => Number(x.id)))}
+                    />
+                  </Property>
+                )}
+                <Property label={tr("Батьківське завдання")} icon="subtask" save={fs.parent}>
                   {d.parent ? (
                     <span className="task-parent-value">
                       <TasksButton
@@ -805,14 +1027,7 @@ export default function TaskDetailsDialog({
                           variant="ghost"
                           icon="close"
                           iconOnly
-                          disabled={busy}
-                          onClick={() =>
-                            run("set_parent", {
-                              task_id: t.id,
-                              version: t.version,
-                              parent_task_id: null,
-                            })
-                          }
+                          onClick={() => void saveField("parent", "set_parent", { parent_task_id: null })}
                         >
                           {tr("Очистити батьківське завдання")}
                         </TasksButton>
@@ -832,14 +1047,7 @@ export default function TaskDetailsDialog({
                         autoFocus
                         placeholder={tr("Пошук батьківського завдання...")}
                         onSelect={async (p) => {
-                          if (
-                            await run("set_parent", {
-                              task_id: t.id,
-                              version: t.version,
-                              parent_task_id: p.id,
-                            })
-                          )
-                            setParentPicker(false);
+                          if (await saveField("parent", "set_parent", { parent_task_id: p.id })) setParentPicker(false);
                         }}
                       />
                     ) : (
@@ -864,7 +1072,7 @@ export default function TaskDetailsDialog({
                       {t.source_metadata?.recurring?.group && <small className="tk-muted"> · ↑ {t.source_metadata.recurring.group.title}</small>}
                     </span>
                     {onOpenTemplate && (
-                      <TasksButton size="sm" variant="link" icon="open" onClick={() => onOpenTemplate(t.recurring_template_id)}>
+                      <TasksButton size="sm" variant="link" icon="open" onClick={() => leave(() => onOpenTemplate(t.recurring_template_id))}>
                         {tr("Відкрити шаблон")}
                       </TasksButton>
                     )}
@@ -906,11 +1114,11 @@ export default function TaskDetailsDialog({
                         autoFocus
                         onSelect={async (d) => {
                           if (
-                            await run("dependency", {
+                            await persist("dependency", (v) => ({
                               task_id: t.id,
-                              version: t.version,
+                              version: v,
                               depends_on_task_id: d.id,
-                            })
+                            }))
                           )
                             setDependencyPicker(false);
                         }}
@@ -927,109 +1135,9 @@ export default function TaskDetailsDialog({
                       </TasksButton>
                     ))}
                 </Property>
-                {![
-                  "completed",
-                  "cancelled",
-                  "in_progress",
-                  "pending_approval",
-                ].includes(t.status) &&
-                  !t.deleted_at && (
-                    <Property label={tr("Планування")} icon="planning">
-                      <span>
-                        {t.planned_date
-                          ? t.planned_date.split("-").reverse().join(".")
-                          : tr("Не заплановано")}
-                        {t.planned_start_at &&
-                          ` · ${instantLabel(t.planned_start_at, zone)}`}
-                      </span>
-                      {planning ? (
-                        <form
-                          className="tk-form task-plan-form"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const f = new FormData(e.currentTarget);
-                            try {
-                              const start = localToInstant(
-                                f.get("start"),
-                                zone,
-                              );
-                              run("plan", {
-                                task_id: t.id,
-                                version: t.version,
-                                planned_date: f.get("date"),
-                                planned_start_at: start,
-                                reason: f.get("reason"),
-                              }).then((ok) => ok && setPlanning(false));
-                            } catch (err) {
-                              setError(errorText(err));
-                            }
-                          }}
-                        >
-                          <label className="tk-field">
-                            <span className="tk-field-label">{tr("Дата")}</span>
-                            <DateTimeInput
-                              aria-label={tr("Дата")}
-                              name="date"
-                              type="date"
-                              min={context.today}
-                              defaultValue={t.planned_date || context.today}
-                              required
-                            />
-                          </label>
-                          <label className="tk-field">
-                            <span className="tk-field-label">
-                              {tr("Фіксований початок")}
-                            </span>
-                            <DateTimeInput
-                              aria-label={tr("Фіксований початок")}
-                              name="start"
-                              type="datetime-local"
-                            />
-                          </label>
-                          <label className="tk-field">
-                            <span className="tk-field-label">
-                              {tr("Причина")}
-                            </span>
-                            <input
-                              name="reason"
-                              required
-                              defaultValue={tr("Планування роботи")}
-                            />
-                          </label>
-                          <small className="tk-muted">
-                            {tr("Часовий пояс")}: {zone}
-                          </small>
-                          <div className="tk-row">
-                            <TasksButton
-                              type="submit"
-                              size="sm"
-                              variant="primary"
-                              disabled={busy}
-                            >
-                              {tr("Зберегти дату")}
-                            </TasksButton>
-                            <TasksButton
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setPlanning(false)}
-                            >
-                              {tr("Скасувати")}
-                            </TasksButton>
-                          </div>
-                        </form>
-                      ) : (
-                        <TasksButton
-                          size="sm"
-                          variant="link"
-                          icon="calendar"
-                          disabled={busy}
-                          onClick={() => setPlanning(true)}
-                        >
-                          {t.planned_date ? tr("Перенести") : tr("Запланувати")}
-                        </TasksButton>
-                      )}
-                    </Property>
-                  )}
+                {/* TODO: Retired by Stage 5 (РБ-058 / РБ-064): the scheduler's «Планування» form (planned_date with a
+                    reason and a Save button) is no longer part of the card; «Заплановано на» is the person's planned
+                    date. The `plan` command and the stored planned_date stay unchanged (D-125). */}
                 <Property label={tr("Створено")} icon="clock">
                   {instantLabel(t.created_at, zone)}
                   {t.completed_at && (
@@ -1044,6 +1152,7 @@ export default function TaskDetailsDialog({
         </div>
       )}
       {move.dialog}
+      {childMove.dialog}
       {sprintPrompt && (
         <TasksConfirmationDialog
           title={tr("Перенести в спринт {name}?", { name: sprintTitle(sprintPrompt.sprint || sprintPrompt.month) })}
@@ -1058,27 +1167,9 @@ export default function TaskDetailsDialog({
           onConfirm={() => {
             const p = sprintPrompt;
             setSprintPrompt(null);
-            if (p.sprint) void run("sprint_move", { task_id: p.task.id, version: p.task.version, sprint: p.sprint.id });
+            if (p.sprint) void persist("sprint_move", (v) => ({ task_id: p.task.id, version: v, sprint: p.sprint.id }));
           }}
           onCancel={() => setSprintPrompt(null)}
-        />
-      )}
-      {confirm === "cancel" && t && (
-        <TasksConfirmationDialog
-          title={tr("Скасувати завдання?")}
-          text={tr("«{name}» буде скасовано зі збереженням історії.", {
-            name: t.title,
-          })}
-          confirmLabel={tr("Скасувати завдання")}
-          cancelLabel={tr("Назад")}
-          busy={busy}
-          onCancel={() => setConfirm(null)}
-          onConfirm={async () => {
-            if (await run("cancel", { task_id: t.id, version: t.version })) {
-              setConfirm(null);
-              onClose();
-            }
-          }}
         />
       )}
       {confirm === "delete" && t && (
@@ -1089,27 +1180,39 @@ export default function TaskDetailsDialog({
           onCancel={() => setConfirm(null)}
           onDone={(result) => {
             setConfirm(null);
+            discardDrafts(scope);
             onDeleted?.(result);
             onClose();
           }}
         />
       )}
+      {duplicating && t && (
+        <DuplicateTaskDialog
+          task={t}
+          run={run}
+          busy={busy}
+          onClose={() => setDuplicating(false)}
+          onDone={(copy) => {
+            setDuplicating(false);
+            open(copy);
+          }}
+        />
+      )}
+      {leaving && (
+        <TasksConfirmationDialog
+          title={tr("Є незбережені зміни. Закрити без збереження?")}
+          text={tr("Незбережений текст (опис, коментар, назва, запис часу) буде втрачено.")}
+          confirmLabel={tr("Закрити")}
+          cancelLabel={tr("Залишитися")}
+          onConfirm={() => {
+            const action = leaving;
+            setLeaving(null);
+            discardDrafts(scope);
+            action();
+          }}
+          onCancel={() => setLeaving(null)}
+        />
+      )}
     </TasksDialog>
   );
-}
-function toLocalInput(iso, zone) {
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone: zone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(new Date(iso))
-      .map((x) => [x.type, x.value]),
-  );
-  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }

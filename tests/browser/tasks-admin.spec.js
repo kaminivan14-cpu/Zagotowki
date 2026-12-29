@@ -331,13 +331,13 @@ for (const width of [375, 768, 1024, 1440])
       calls.find((c) => c.args.p_action === "admin_employee_save").args.p_args,
     ).toMatchObject({ role: "manager", production_role: "su-chef" });
     await page.getByRole("button", { name: "Довідники", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Деактивувати", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Відновити", exact: true }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Відновити", exact: true }).click();
+    // Stage 5: the dictionaries also list departments (РБ-057); a deactivated category is hidden until «Показати
+    // неактивні» (РБ-056)
+    const categoryRow = page.locator(".dictionary-row").filter({ hasText: "Операційні" });
+    await categoryRow.getByRole("button", { name: "Деактивувати", exact: true }).click();
+    await page.locator(".admin-toolbar").filter({ hasText: "Категорії завдань" }).getByLabel("Показати неактивні").check();
+    await expect(categoryRow.getByRole("button", { name: "Відновити", exact: true })).toBeVisible();
+    await categoryRow.getByRole("button", { name: "Відновити", exact: true }).click();
     await openProcesses(page);
     await createWizard(page, "Тестовий процес");
     await shot(page, `editor-${width}`);

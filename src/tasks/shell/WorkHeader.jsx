@@ -8,6 +8,7 @@ import PersonAvatar from "../employees/PersonAvatar";
 import { roleName } from "../admin/labels";
 import { canOpenAdminPanel } from "./navigation";
 import NotificationCenter from "../notifications/NotificationCenter";
+import { HeaderTimer } from "../timer";
 // Single compact header (РБ-001): module identity, language, notifications and the account menu (admin panel,
 // personal settings, deleted tasks, logout). Every destination appears exactly once.
 export default function WorkHeader({
@@ -18,6 +19,7 @@ export default function WorkHeader({
   unreadStale = false,
   onNavigate,
   onSettings,
+  onNotificationSettings,
   onModules,
   onSignOut,
   onOpenTask,
@@ -42,6 +44,8 @@ export default function WorkHeader({
         </div>
       </div>
       <div className="work-header-actions">
+        {/* РБ-069: the running (or paused) timer on every page; a click opens its task */}
+        <HeaderTimer onOpenTask={onOpenTask} />
         <TasksButton
           variant="primary"
           size="sm"
@@ -105,6 +109,13 @@ export default function WorkHeader({
               <TasksIcon name="settings" size={16} />
               <span>{tr("Налаштування")}</span>
             </button>
+            {/* РБ-081: the personal delivery mode of every notification type (profile settings) */}
+            {onNotificationSettings && (
+              <button type="button" className="tk-menu-item" data-popover-close onClick={onNotificationSettings}>
+                <TasksIcon name="bell" size={16} />
+                <span>{tr("Сповіщення")}</span>
+              </button>
+            )}
             {/* РБ-020 / РБ-036: the trash («Кошик») stays here, in the account menu; it lists the caller's own deletions
                 (Director / Administrator: all); the server filters. */}
             <button

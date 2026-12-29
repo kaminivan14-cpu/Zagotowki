@@ -8,11 +8,14 @@ export const VIEWS = [
 ];
 export const SORTS = [
   ["deadline", "Дедлайн"],
+  ["planned", "Заплановано на"],
   ["priority", "Пріоритет"],
   ["created", "Дата створення"],
   ["updated", "Останнє оновлення"],
   ["status", "Статус"],
   ["title", "Назва"],
+  // РБ-077: the alphabetically first tag, tasks without tags last
+  ["tag", "Тег"],
 ];
 export const TASK_FORMS = {
   uk: { one: "завдання", few: "завдання", many: "завдань", other: "завдання" },

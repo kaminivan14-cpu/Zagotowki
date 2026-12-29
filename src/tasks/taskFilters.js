@@ -3,15 +3,17 @@ import { statuses, priorities } from "./labels.uk.js";
 // Query helpers for the task list filters (plain module so screens and tests can share them).
 // РБ-018: `statuses` and `priorities` are arrays (OR inside one filter, AND between filters); empty = no restriction.
 // РБ-033 (Stage 3): `assignees`, `categories` and `departments` are arrays too: ids plus "none" («Не вказано»).
-export const filterKeys = ["statuses", "priorities", "assignees", "categories", "departments", "deadline_from", "deadline_to"];
-export const multiFilterKeys = ["statuses", "priorities", "assignees", "categories", "departments"];
+// Stage 5 (РБ-062): `participants` — ids plus "none", OR inside.
+// Stage 5 (РБ-077): `tags` — tag ids, OR inside (`tags_all` = every selected tag).
+export const filterKeys = ["statuses", "priorities", "assignees", "categories", "departments", "participants", "tags", "deadline_from", "deadline_to"];
+export const multiFilterKeys = ["statuses", "priorities", "assignees", "categories", "departments", "participants", "tags"];
 // The status filter offers the Stage 3 statuses only (old values are mapped by the server).
 export const statusFilterIds = ["backlog", "todo", "in_progress", "review", "completed", "on_hold", "cancelled"];
 export const NONE = "none";
 const hasValue = (v) => (Array.isArray(v) ? v.length > 0 : Boolean(v));
 export const isFiltered = (query) => Boolean(query.search) || filterKeys.some((k) => hasValue(query[k]));
 export const emptyFilterValue = (key) => (multiFilterKeys.includes(key) ? [] : "");
-export function activeFilters(query, { assignees = [], categories = [], departments = [] } = {}) {
+export function activeFilters(query, { assignees = [], categories = [], departments = [], participants = [], tags = [] } = {}) {
   const list = (values, labels) => values.map((v) => labels[v] || v).join(", ");
   const named = (values, rows) =>
     values.map((v) => (v === NONE ? tr("Не вказано") : rows.find((r) => String(r.id) === String(v))?.name || `#${v}`)).join(", ");
@@ -21,6 +23,8 @@ export function activeFilters(query, { assignees = [], categories = [], departme
     assignees: (v) => `${tr("Виконавець")}: ${named(v, assignees)}`,
     categories: (v) => `${tr("Категорія")}: ${named(v, categories)}`,
     departments: (v) => `${tr("Відділ")}: ${named(v, departments)}`,
+    participants: (v) => `${tr("Учасник")}: ${named(v, participants)}`,
+    tags: (v) => `${tr("Теги")}${query.tags_all && v.length > 1 ? ` (${tr("усі")})` : ""}: ${named(v, tags)}`,
     deadline_from: (v) => `${tr("Дедлайн від")}: ${v.split("-").reverse().join(".")}`,
     deadline_to: (v) => `${tr("Дедлайн до")}: ${v.split("-").reverse().join(".")}`,
   };

@@ -7,13 +7,51 @@ import PersonAvatar from "../employees/PersonAvatar";
 import { StatusBadge, PriorityBadge } from "./TaskBadges";
 import TaskStatusControl from "./TaskStatusControl";
 import QuickCreateInput from "./QuickCreateInput";
+import TasksPopover from "./ui/TasksPopover";
 import { instantLabel } from "../dateTime";
 // Direct subtasks of an open task (РБ-004, РБ-010): completed children hidden by default with a
 // toggle; progress always counts them. Quick create needs only a title.
 // D-106: each row's status is changed in place with the same selector as the task list (`onStatus`); rows from a server
 // without the selector fields (`can_status`) keep the plain badge.
 // Stage 4 (РБ-047): `sprintOf(child)` names each subtask's sprint («Січень», «Беклог»); the progress stays overall.
-export default function SubtasksSection({ task, items: children = [], hidden = 0, progress, canCreate, run, busy, onOpen, onStatus, zone, sprintOf }) {
+// Stage 5 (РБ-061): the sprint is a chip; a click lists the open sprints and «Беклог» and moves that subtask by its own
+// id (`onMoveSprint(child, target)` — the shared move flow: server preview, Backlog confirmation when a deadline is
+// cleared, refusals for In progress / In review / On hold), without opening the subtask.
+function SprintChip({ child, label, targets, onMove }) {
+  const closed = ["completed", "cancelled"].includes(child.status);
+  if (!onMove || closed || child.can_edit === false)
+    return <small className="task-subtask-sprint">{tr("спринт: {name}", { name: label })}</small>;
+  const generated = child.recurring_template_id || ["recurring", "process"].includes(child.source_type);
+  return (
+    <TasksPopover
+      label={tr("Спринт підзавдання #{id}: {name}. Змінити", { id: child.id, name: label })}
+      triggerClassName="tk-chip task-subtask-sprint is-button"
+      panelClassName="task-subtask-sprint-panel"
+      trigger={
+        <>
+          <span>{label}</span>
+          <TasksIcon name="chevronDown" size={12} />
+        </>
+      }
+    >
+      <div role="menu" aria-label={tr("Перемістити в спринт")}>
+        {targets
+          .filter((s) => s.id !== child.sprint_id)
+          .map((s) => (
+            <button key={s.id} type="button" role="menuitem" className="tk-menu-item" data-popover-close onClick={() => onMove(child, s.id)}>
+              {s.label}
+            </button>
+          ))}
+        {child.status !== "backlog" && !generated && (
+          <button type="button" role="menuitem" className="tk-menu-item" data-popover-close onClick={() => onMove(child, "backlog")}>
+            {tr("Беклог")}
+          </button>
+        )}
+      </div>
+    </TasksPopover>
+  );
+}
+export default function SubtasksSection({ task, items: children = [], hidden = 0, progress, canCreate, run, busy, onOpen, onStatus, zone, sprintOf, sprintTargets = [], onMoveSprint }) {
   const [showCompleted, setShowCompleted] = useState(false),
     [adding, setAdding] = useState(false);
   const completed = children.filter((c) => ["completed", "cancelled"].includes(c.status));
@@ -71,7 +109,7 @@ export default function SubtasksSection({ task, items: children = [], hidden = 0
               <TasksProgressBar progress={c.progress} compact />
             </span>
             <small className="tk-muted task-subtask-deadline">{c.deadline_at ? instantLabel(c.deadline_at, zone) : ""}</small>
-            {sprintOf && sprintOf(c) && <small className="task-subtask-sprint">{tr("спринт: {name}", { name: sprintOf(c) })}</small>}
+            {sprintOf && sprintOf(c) && <SprintChip child={c} label={sprintOf(c)} targets={sprintTargets} onMove={onMoveSprint} />}
           </li>
         ))}
       </ul>

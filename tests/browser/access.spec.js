@@ -30,6 +30,8 @@ async function setup(page,{admin=true,accessError=false}={}){
   else if(name==='tasks_admin_directory')data={employees,categories,departments,locations,reporting_lines:[],scope_grants:[],audit:[]}
   else if(name==='tasks_admin_state')data={scope_grants:[],reporting_lines:[],capacity:[],recurring:[]}
   else if(name==='tasks_access_directory')data={roles:['owner','administrator','director','manager','expert','specialist','crafter'].map(role=>({role,user_count:employees.filter(e=>e.role===role).length,capabilities:role==='owner'?caps:role==='manager'?['tasks.access','orders.access']:role==='crafter'?['production.access']:[]})),employees:employees.map(e=>({...e,capabilities:e.role==='owner'?caps:e.role==='manager'?['tasks.access','orders.access']:[],hierarchy_ids:e.id===6?[8]:[],manager_id:e.id===8?6:null})),departments,locations,scope_grants:[]}
+  // Stage 5 (РБ-055): the editable role matrix reads the role directory
+  else if(name==='tasks_roles')data={can_manage:true,can_manage_owner:true,catalog:[...new Set([...caps,'orders.access','production.access'])].map(permission=>({permission,owner_only:false})),roles:['owner','administrator','director','manager','expert','specialist','crafter'].map(role=>({role,system:true,active:true,user_count:employees.filter(e=>e.role===role).length,active_user_count:employees.filter(e=>e.role===role&&e.active).length,permissions:role==='owner'?caps:role==='manager'?['tasks.access','orders.access']:role==='crafter'?['production.access']:[]}))}
   else if(name==='organization_structure')data={version_id:args.p_version||null,today:'2026-10-04',can_manage:true,versions:orgVersions,employees,departments,assignments:orgAssignments,directors:orgDirectors,events:[]}
   else if(name==='organization_command'){
    const p=args.p_args,a=args.p_action
@@ -66,15 +68,18 @@ for(const width of [375,768,1440])test(`access role/user navigation and responsi
  await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await page.getByRole('button',{name:'Доступи',exact:true}).click()
  const screen=page.locator('.access-screen')
  await expect(screen.getByRole('button',{name:'Ролі',exact:true})).toHaveAttribute('aria-pressed','true')
- await expect(screen.locator('.access-role')).toHaveCount(7)
- const manager=screen.locator('.access-role').filter({has:page.getByRole('heading',{name:'Менеджер',exact:true})})
+ // Stage 5 (РБ-055, changes the read-only role cards): one column per role in the editable matrix
+ const matrix=screen.locator('.access-matrix-table')
+ await expect(matrix.locator('thead th')).toHaveCount(8)
+ const manager=matrix.locator('thead th').filter({has:page.getByRole('button',{name:'Менеджер',exact:true})})
  await expect(manager.getByText('Користувачів: 1',{exact:true})).toBeVisible()
- await manager.getByRole('button').focus();await page.keyboard.press('Enter')
+ await expect(matrix.getByRole('checkbox',{name:'Вхід до замовлень — Менеджер'})).toBeChecked()
+ await manager.getByRole('button',{name:'Менеджер',exact:true}).focus();await page.keyboard.press('Enter')
  const dialog=page.getByRole('dialog');await expect(dialog.getByText('Олена',{exact:true})).toBeVisible()
  await expect(dialog.locator('.access-modules li').filter({hasText:'Замовлення'})).toHaveAttribute('data-allowed','true')
  await expect(dialog.locator('.access-modules li').filter({hasText:'Адмін панель'})).toHaveAttribute('data-allowed','false')
  await dialog.getByRole('button',{name:'Закрити',exact:true}).last().click()
- await screen.getByRole('button',{name:'Переглянути дозволи: Директор',exact:true}).click()
+ await matrix.getByRole('button',{name:'Директор',exact:true}).click()
  await expect(dialog.getByText('Користувачів із цією роллю ще немає')).toBeVisible();await dialog.getByRole('button',{name:'Закрити',exact:true}).last().click()
  await mkdir('tmp/access/screenshots',{recursive:true});await page.screenshot({path:`tmp/access/screenshots/roles-${width}.png`,fullPage:true})
  await screen.getByRole('button',{name:'Працівники',exact:true}).click()
@@ -90,9 +95,10 @@ test('access error retains roles as unknown and supports retry',async({page})=>{
  await page.route('**/rest/v1/rpc/tasks_access_directory',r=>fail?r.fulfill({status:503,json:{message:'Synthetic failure'}}):r.fallback())
  await page.getByRole('button',{name:'Обліковий запис',exact:true}).click();await page.getByRole('button',{name:'Адмін панель',exact:true}).click();await page.getByRole('button',{name:'Доступи',exact:true}).click()
  const screen=page.locator('.access-screen');await expect(screen.getByText('Не вдалося завантажити дозволи',{exact:false})).toBeVisible()
- await expect(screen.locator('.access-role')).toHaveCount(6)
+ // the matrix comes from the role directory (tasks_roles); the failed effective-permission view stays «unknown»
+ await expect(screen.locator('.access-matrix-table thead th')).toHaveCount(8)
  await expect(screen.locator('[aria-label="Недоступно"]')).toHaveCount(0)
- await screen.getByRole('button',{name:'Переглянути дозволи: Менеджер',exact:true}).click()
+ await screen.locator('.access-matrix-table').getByRole('button',{name:'Менеджер',exact:true}).click()
  const dialog=page.getByRole('dialog');await expect(dialog.getByText('Не вдалося завантажити дозволи',{exact:true}).last()).toBeVisible()
  fail=false;await dialog.getByRole('button',{name:'Повторити',exact:true}).click()
  await expect(dialog.locator('.access-modules li').filter({hasText:'Замовлення'})).toHaveAttribute('data-allowed','true')

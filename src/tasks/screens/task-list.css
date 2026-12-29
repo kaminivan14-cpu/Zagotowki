@@ -403,9 +403,20 @@
   text-align: left;
   cursor: pointer;
 }
-.work-shell .task-list-view-options button:hover,
+/* UX 2026-12-28: the chosen view differs from a hovered one — hover is grey, the chosen option is blue with a bar and «✓» */
+.work-shell .task-list-view-options button:hover {
+  background: var(--tk-bg);
+}
 .work-shell .task-list-view-options button[aria-selected="true"] {
   background: var(--tk-primary-soft);
+  box-shadow: inset 3px 0 0 var(--tk-primary);
+}
+.work-shell .task-list-view-options button[aria-selected="true"] strong {
+  color: var(--tk-primary);
+}
+.work-shell .task-list-view-options button[aria-selected="true"] strong::after {
+  content: " ✓";
+  content: " ✓" / "";
 }
 .work-shell .task-list-view-options button > span:first-child {
   display: flex;
@@ -602,9 +613,14 @@
 .task-tree-date {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   color: var(--tk-text-2);
   font-variant-numeric: tabular-nums;
+  /* UX 2026-12-28: a date never breaks into «16.12.20 / 26»; the column is sized for the longest content */
+  white-space: nowrap;
+}
+.task-tree-date .tk-icon {
+  flex: none;
 }
 .task-tree-date .tk-icon {
   color: var(--tk-text-3);
@@ -712,8 +728,12 @@
    took two lines at 1100 px, where the title keeps only ~220 px beside the actions). The title of the task list may
    shrink to its flex basis; the selector then ends with «…» instead of wrapping (the full name stays in the options
    list and in the button's accessible name). With the macOS / Windows default fonts the name fits as before. */
+/* UX 2026-12-28 (owner): on desktop the selector is never cut — «Активний спринт · Релевантні мені» always shows the chosen
+   view. When the full title and the actions do not fit in one row, the actions move to the next row (the head wraps) instead
+   of squeezing the title to «Активний спри…». Phones keep the one-line selector with a smaller font. */
 .work-shell .tk-page-title:has(.task-list-view-trigger) {
-  min-width: 0;
+  /* min-content = the one-line selector (it never wraps); the description below still wraps */
+  min-width: min-content;
 }
 .work-shell .tk-page-title > .tk-popover:has(> .task-list-view-trigger),
 .work-shell .tk-page-title .task-list-view-trigger {
@@ -728,6 +748,23 @@
 }
 .work-shell .tk-page-title .task-list-view-trigger > svg {
   flex: none;
+}
+/* the selector itself keeps its full one-line width, so the title block above cannot squeeze it */
+.work-shell .tk-page-title > .tk-popover:has(> .task-list-view-trigger),
+.work-shell .tk-page-title .task-list-view-trigger {
+  min-width: max-content;
+}
+@media (max-width: 600px) {
+  .work-shell .tk-page-title:has(.task-list-view-trigger),
+  .work-shell .tk-page-title > .tk-popover:has(> .task-list-view-trigger),
+  .work-shell .tk-page-title .task-list-view-trigger {
+    min-width: 0;
+  }
+  /* one line (owner 2026-12-09) that fits a phone: «Планування завдань · Релевантні мені» is ~296 px at 16 px, whole at
+     360 px and wider; «…» only on the narrowest phones */
+  .work-shell .tk-page-title .task-list-view-trigger h2 {
+    font-size: 16px;
+  }
 }
 .work-shell .tk-page-description {
   margin: 0;
@@ -882,7 +919,7 @@
   width: 124px;
 }
 .task-tree .col-deadline {
-  width: 120px;
+  width: 152px;
 }
 .task-tree .col-category {
   width: 120px;
@@ -1058,7 +1095,7 @@
     width: 118px;
   }
   .task-tree .col-deadline {
-    width: 108px;
+    width: 140px;
   }
   .task-tree .col-progress {
     width: 88px;
@@ -1169,6 +1206,11 @@
 .work-shell .task-multi-options .tk-check input[type="checkbox"] {
   flex: none;
   margin-top: 1px;
+}
+/* UX 2026-12-28: the palette dot (departments, tags) sits on the middle of the first text line, like the checkbox —
+   not on the top edge of the row (the row keeps flex-start so a long name still wraps beside the checkbox) */
+.work-shell .task-multi-options .tk-check .tk-dept-dot {
+  margin-top: calc((1.35em - 10px) / 2);
 }
 .work-shell .task-multi-options .task-multi-label {
   flex: 1 1 auto;

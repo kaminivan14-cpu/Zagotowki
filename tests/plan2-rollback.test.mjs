@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { auditDatabase } from './helpers/audit-db.mjs'
 import { catalog } from './helpers/catalog.mjs'
 import { workDatabase } from './helpers/work-db.mjs'
-import { STAGE3_FIRST, STAGE4_FIRST, stage3Rollbacks, rollbackSql, rollbackStage3, stage4Rollbacks, rollbackStage4, rollbackStage4Sql } from './helpers/stage3.mjs'
+import { STAGE3_FIRST, STAGE4_FIRST, STAGE5_FIRST, stage3Rollbacks, rollbackSql, rollbackStage3, stage4Rollbacks, rollbackStage4, rollbackStage4Sql, stage5Rollbacks, rollbackStage5, rollbackStage5Sql } from './helpers/stage3.mjs'
 
 // Every Plan 2 migration has a rollback (supabase/rollback/plan2/<id>_rollback.sql). Verified on disposable PGlite
 // copies of the full migration chain: (chain up to M) + rollback(M) must equal (chain before M), catalog-wide.
@@ -79,7 +79,7 @@ for (const file of stage3Rollbacks()) {
 // Stage 4 (supabase/rollback/stage4): every migration has exactly one rollback; (chain up to M) + rollbacks newest first
 // down to M = (chain before M), catalog-wide.
 test('every Stage 4 migration has exactly one rollback file and vice versa', () => {
- assert.deepEqual(stage4Rollbacks().map(f => f.slice(0, 12)).sort(), migrations.filter(f => f >= STAGE4_FIRST).map(f => f.slice(0, 12)).sort())
+ assert.deepEqual(stage4Rollbacks().map(f => f.slice(0, 12)).sort(), migrations.filter(f => f >= STAGE4_FIRST && f < STAGE5_FIRST).map(f => f.slice(0, 12)).sort())
 })
 for (const file of stage4Rollbacks()) {
  const id = file.slice(0, 12)
@@ -87,7 +87,25 @@ for (const file of stage4Rollbacks()) {
   const before = await auditDatabase({ migrations: f => f < id }); t.after(() => before.close())
   const expected = await catalog(before)
   const after = await auditDatabase(); t.after(() => after.close())
+  await rollbackStage5(after) // Stage 5 sits on top of Stage 4: undone first
   for (const r of stage4Rollbacks().filter(r => r.slice(0, 12) >= id)) await after.exec(rollbackStage4Sql(r))
+  const actual = await catalog(after)
+  for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], `${id}: ${key} differs after rollback`)
+ })
+}
+
+// Stage 5 (supabase/rollback/stage5): every migration has exactly one rollback; (chain up to M) + rollbacks newest first
+// down to M = (chain before M), catalog-wide.
+test('every Stage 5 migration has exactly one rollback file and vice versa', () => {
+ assert.deepEqual(stage5Rollbacks().map(f => f.slice(0, 12)).sort(), migrations.filter(f => f >= STAGE5_FIRST).map(f => f.slice(0, 12)).sort())
+})
+for (const file of stage5Rollbacks()) {
+ const id = file.slice(0, 12)
+ test(`Stage 5 rollback ${id} restores the exact previous catalog`, async t => {
+  const before = await auditDatabase({ migrations: f => f < id }); t.after(() => before.close())
+  const expected = await catalog(before)
+  const after = await auditDatabase(); t.after(() => after.close())
+  for (const r of stage5Rollbacks().filter(r => r.slice(0, 12) >= id)) await after.exec(rollbackStage5Sql(r))
   const actual = await catalog(after)
   for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], `${id}: ${key} differs after rollback`)
  })

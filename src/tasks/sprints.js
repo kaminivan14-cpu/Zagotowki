@@ -69,6 +69,17 @@ export function weekBounds(sprints, currentSprintId) {
 // ---- RB-050 one overdue predicate (the server sends the same flag) --------------------------------------------------
 export const isOverdue = (row, now = Date.now()) =>
   !["completed", "cancelled", "backlog", "on_hold"].includes(canonicalStatus(row.status)) && Boolean(row.deadline_at) && new Date(row.deadline_at).getTime() < now;
+// РБ-064: a planned date in the past on a task that is not closed is shown yellow (never «overdue»: that is the deadline).
+// A date without time is past after its calendar day (company time zone), a date with time after that moment.
+export function plannedPast(row, zone, now = Date.now()) {
+  if (!row?.planned_for_date || ["completed", "cancelled"].includes(canonicalStatus(row.status))) return false;
+  const today = localDay(new Date(now).toISOString(), zone);
+  if (!row.planned_for_time) return row.planned_for_date < today;
+  const [h, m] = String(row.planned_for_time).split(":");
+  const wall = `${row.planned_for_date}T${h.padStart(2, "0")}:${m}`;
+  const nowWall = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(now)).replace(" ", "T");
+  return wall < nowWall;
+}
 // У-043: deadline outside the month of the sprint (not shown for overdue tasks: their red date already says it)
 export const deadlineOutsideSprint = (row, sprint, zone) => {
   if (!row.deadline_at || !sprint || row.overdue) return false;
@@ -90,6 +101,9 @@ export function toggleType(types, type) {
   return next.length ? TYPES.filter((t) => next.includes(t)) : types; // the last chip cannot be switched off
 }
 const ids = (values) => (values || []).map((v) => (v === "none" ? "none" : Number(v)));
+export const rowDepartmentIds = (row) =>
+  Array.isArray(row.departments) ? row.departments.map((d) => Number(d.id)) : row.task_department_id != null ? [Number(row.task_department_id)] : [];
+const inAny = (filter, values) => !filter?.length || (values.length ? values.some((v) => filter.includes(v)) : filter.includes("none"));
 const inList = (filter, value) => !filter?.length || (value == null ? filter.includes("none") : filter.includes(Number(value)));
 export function matchesView(row, view) {
   return view === "my" ? row.mine : view === "team" ? row.team : view === "relevant" ? row.relevant : true;
@@ -101,7 +115,15 @@ export function matchesFilters(row, query = {}, zone, { skip = [] } = {}) {
   if (query.priorities?.length && !query.priorities.includes(row.priority)) return false;
   if (!skip.includes("assignees") && !inList(ids(query.assignees), row.assigned_to_employee_id ?? row.assignee_id)) return false;
   if (!inList(ids(query.categories), row.category_id)) return false;
-  if (!inList(ids(query.departments), row.task_department_id)) return false;
+  // РБ-062: several departments / participants per task — a row matches when any of its values is selected
+  if (!inAny(ids(query.departments), rowDepartmentIds(row))) return false;
+  if (!skip.includes("participants") && !inAny(ids(query.participants), (row.participants || []).map((p) => Number(p.id)))) return false;
+  // РБ-077: «Теги» — any selected tag (OR, default) or every selected tag («усі вибрані», AND)
+  if (query.tags?.length && !skip.includes("tags")) {
+    const own = (row.tags || []).map((t) => Number(t.id)),
+      wanted = query.tags.map(Number);
+    if (query.tags_all ? !wanted.every((id) => own.includes(id)) : !wanted.some((id) => own.includes(id))) return false;
+  }
   if (query.deadline_from || query.deadline_to) {
     const day = localDay(row.deadline_at, zone);
     if (!day || (query.deadline_from && day < query.deadline_from) || (query.deadline_to && day > query.deadline_to)) return false;
@@ -160,13 +182,21 @@ export const groupOf = (row) => (row.sprint_id != null ? row.sprint_id : row.sta
 const sortValue = (row, sort) => {
   switch (sort) {
     case "deadline": return row.deadline_at ? new Date(row.deadline_at).getTime() : null;
+    // РБ-064: «Заплановано на» — the calendar day, then the optional time (a day without time sorts before its timed ones)
+    case "planned": return row.planned_for_date ? `${row.planned_for_date}T${row.planned_for_time ? String(row.planned_for_time).slice(0, 5) : "00:00"}` : null;
     case "created": return new Date(row.created_at).getTime();
     case "updated": return new Date(row.updated_at).getTime();
     case "priority": return { critical: 4, high: 3, medium: 2, low: 1 }[row.priority] || 1;
     case "status": return `${["backlog", "todo", "in_progress", "review", "completed"].indexOf(canonicalStatus(row.status))}${row.status}`;
     case "title": return String(row.title || "").toLowerCase();
+    // РБ-077: by the alphabetically first tag of the task; tasks without tags last (nulls last), then the usual order
+    case "tag": return firstTag(row);
     default: return null;
   }
+};
+const firstTag = (row) => {
+  const names = (row.tags || []).map((t) => String(t.name || "").toLocaleLowerCase("uk"));
+  return names.length ? names.sort((a, b) => a.localeCompare(b, "uk"))[0] : null;
 };
 export const defaultDir = (sort) => (["priority", "created", "updated"].includes(sort) ? "desc" : "asc");
 // the order of tasks_list: key (nulls last), then process steps by id, then newest first
@@ -266,8 +296,9 @@ export function windowOf(list, start = 0, size = 10) {
 }
 
 // ---- RB-051 week mode ----------------------------------------------------------------------------------------------
-// one group per sprint that has tasks in the week (deadline Monday – Sunday); in the current week also the overdue
-// tasks of the active sprint from earlier weeks (П-23); plus a «Без дедлайну» block per sprint that intersects the week
+// one group per sprint that has tasks in the week (planned date, else deadline: Monday – Sunday); in the current week also
+// the overdue tasks of the active sprint from earlier weeks (П-23, deadline-based); plus a «Без дедлайну» block per sprint
+// that intersects the week (neither a planned date nor a deadline)
 export function weekView(rows, { sprints, currentSprintId, week, today, zone }) {
   const start = weekStart(week), end = addDays(start, 6), isCurrent = start === weekStart(today);
   const open = openSprints(sprints), byId = new Map(open.map((s) => [s.id, s]));
@@ -275,13 +306,14 @@ export function weekView(rows, { sprints, currentSprintId, week, today, zone }) 
   for (const r of rows) {
     const s = byId.get(r.sprint_id);
     if (!s) continue;
-    const day = localDay(r.deadline_at, zone);
+    // РБ-064 / П-27: the planned date decides the week when it is set, otherwise the deadline (sprint stays deadline-based)
+    const day = r.planned_for_date || localDay(r.deadline_at, zone);
     if (!day) {
       if (s.month_start <= end && s.month_end >= start) undated.set(s.id, [...(undated.get(s.id) || []), r]);
       continue;
     }
     const inWeek = day >= start && day <= end;
-    const carried = isCurrent && day < start && r.sprint_id === currentSprintId && r.overdue;
+    const carried = isCurrent && localDay(r.deadline_at, zone) < start && r.sprint_id === currentSprintId && r.overdue && !(r.planned_for_date && r.planned_for_date >= start);
     if (inWeek || carried) dated.set(s.id, [...(dated.get(s.id) || []), r]);
   }
   const groups = open.filter((s) => dated.has(s.id) || (s.month_start <= end && s.month_end >= start)).map((s) => ({ sprint: s, rows: dated.get(s.id) || [] }));
@@ -326,3 +358,23 @@ export function writePref(key, value, storage = globalThis.localStorage) {
   }
 }
 export const prefKey = (employeeId, name) => `work-sprints:${employeeId}:${name}`;
+
+// ---- RB-078 summary over the list's own rows ------------------------------------------------------------------------
+// The rows the page counts (after every filter, view mode and period of the list, before Active / Closed and paging), each
+// task once (parents and subtasks are rows of their own, as in the list): status counts, overdue (RB-050), completion
+// (У-032: Done / not Cancelled, the same rule as the sprint bar), estimate (not Cancelled) and actual time (each task's
+// own time entries, RB-070: no subtask totals, so nothing is counted twice), tasks without an assignee.
+export function listSummary(rows = []) {
+  const byStatus = {};
+  let overdue = 0, unassigned = 0, estimate = 0, actual = 0;
+  for (const r of rows) {
+    const st = canonicalStatus(r.status);
+    byStatus[st] = (byStatus[st] || 0) + 1;
+    if (r.overdue) overdue++;
+    if (r.assigned_to_employee_id == null && !r.assignee) unassigned++;
+    if (st !== "cancelled") estimate += Number(r.estimated_minutes) || 0;
+    actual += Number(r.actual_minutes) || 0;
+  }
+  const completion = groupSummary(rows);
+  return { total: rows.length, byStatus, overdue, unassigned, estimate, actual, completion };
+}

@@ -3,7 +3,7 @@ import { events as eventLabels, eventReason } from "../labels.uk";
 import { instantLabel } from "../dateTime";
 import PersonAvatar from "../employees/PersonAvatar";
 import TasksButton from "./ui/TasksButton";
-import { eventChanges, groupByDay } from "../activity";
+import { eventChanges, groupByDay, stage5Details } from "../activity";
 import { sprintName, sprintPathLabel } from "../sprintHistory";
 const departmentLabel = (d) => (d?.name ? `${d.name}${d.archived ? ` ${tr("(архів)")}` : ""}` : tr("Не вказано"));
 // membership changes without an event of their own (status command from Backlog, reopen, restore, …)
@@ -85,6 +85,23 @@ export default function ActivityTimeline({ events, zone, people, categories, onM
                             <s>{departmentLabel(e.metadata?.from)}</s> → <b>{departmentLabel(e.metadata?.to)}</b>
                           </dd>
                         </div>
+                      </dl>
+                    )}
+                    {stage5Details(e).length > 0 && (
+                      <dl className="task-activity-changes">
+                        {stage5Details(e).map((c, i) => (
+                          <div key={i}>
+                            <dt>{c.label}</dt>
+                            <dd>
+                              {c.from != null && (
+                                <>
+                                  <s>{c.from}</s> →{" "}
+                                </>
+                              )}
+                              <b>{c.to}</b>
+                            </dd>
+                          </div>
+                        ))}
                       </dl>
                     )}
                     {e.event_type === "COMMENT_ADDED" && e.metadata?.deleted && <p className="tk-muted task-activity-comment">{tr("Коментар видалено")}</p>}

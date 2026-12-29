@@ -1,0 +1,547 @@
+/* Stage 5 (РБ-055 … РБ-070): department palette, multi-value fields, autosave state, «calendar + time», estimate,
+   rich text, attachments drop zone, timers, time tracking, role matrix. Scoped under .work-shell like the other
+   Stage 4 styles so the legacy `.tasks-app button` / `h3` rules do not win. The module is light-only (color-scheme). */
+
+/* ---- РБ-057: 12 calm department tones (pale background, dark text: ≥ 7:1 contrast) ------------------------------- */
+.work-shell .tk-dept-slate { --dept-bg: #f1f5f9; --dept-fg: #334155; --dept-line: #cbd5e1; }
+.work-shell .tk-dept-red { --dept-bg: #fee2e2; --dept-fg: #991b1b; --dept-line: #fecaca; }
+.work-shell .tk-dept-orange { --dept-bg: #ffedd5; --dept-fg: #9a3412; --dept-line: #fed7aa; }
+.work-shell .tk-dept-amber { --dept-bg: #fef3c7; --dept-fg: #92400e; --dept-line: #fde68a; }
+.work-shell .tk-dept-lime { --dept-bg: #ecfccb; --dept-fg: #3f6212; --dept-line: #d9f99d; }
+.work-shell .tk-dept-green { --dept-bg: #dcfce7; --dept-fg: #166534; --dept-line: #bbf7d0; }
+.work-shell .tk-dept-teal { --dept-bg: #ccfbf1; --dept-fg: #115e59; --dept-line: #99f6e4; }
+.work-shell .tk-dept-cyan { --dept-bg: #cffafe; --dept-fg: #155e75; --dept-line: #a5f3fc; }
+.work-shell .tk-dept-blue { --dept-bg: #dbeafe; --dept-fg: #1e40af; --dept-line: #bfdbfe; }
+.work-shell .tk-dept-indigo { --dept-bg: #e0e7ff; --dept-fg: #3730a3; --dept-line: #c7d2fe; }
+.work-shell .tk-dept-violet { --dept-bg: #ede9fe; --dept-fg: #5b21b6; --dept-line: #ddd6fe; }
+.work-shell .tk-dept-pink { --dept-bg: #fce7f3; --dept-fg: #9d174d; --dept-line: #fbcfe8; }
+.work-shell .tk-dept-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--dept-line, var(--tk-border));
+  border-radius: 999px;
+  background: var(--dept-bg, var(--tk-bg));
+  color: var(--dept-fg, var(--tk-text-2));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.work-shell .tk-dept-chip-name { overflow: hidden; text-overflow: ellipsis; }
+.work-shell .tk-dept-chip.is-inactive { opacity: 0.75; border-style: dashed; }
+.work-shell .tk-dept-chip-note { font-weight: 500; font-size: 11px; }
+.work-shell .tk-dept-chip.is-compact { padding: 0 6px; font-size: 11px; line-height: 16px; }
+.work-shell button.tk-dept-chip-remove {
+  min-height: 0;
+  height: 16px;
+  width: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.work-shell button.tk-dept-chip-remove:hover { background: rgba(15, 23, 42, 0.08); }
+.work-shell .tk-dept-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.work-shell .task-tree-department .tk-dept-chips { flex-wrap: nowrap; overflow: hidden; }
+.work-shell .tk-palette { display: inline-grid; grid-template-columns: repeat(6, 28px); gap: 6px; }
+.work-shell .tk-palette-swatch {
+  position: relative;
+  display: block;
+  flex: none;
+  margin: 0;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--dept-line);
+  border-radius: 8px;
+  background: var(--dept-bg);
+  cursor: pointer;
+}
+.work-shell .tk-palette-swatch::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: var(--dept-fg); opacity: 0.85; pointer-events: none; }
+.work-shell .tk-palette-swatch input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.work-shell .tk-palette-swatch:has(input:checked) { outline: 2px solid var(--tk-primary); outline-offset: 2px; }
+.work-shell .tk-palette-swatch:hover { border-color: var(--dept-fg); }
+.work-shell .tk-palette-swatch:has(input:focus-visible) { outline: 2px solid var(--tk-primary); outline-offset: 2px; }
+.work-shell .admin-department-form { display: grid; gap: 10px; }
+
+/* ---- multi-value fields, people chips -------------------------------------------------------------------------------- */
+.work-shell .tk-multi-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.work-shell .tk-multi-picker-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.work-shell .tk-multi-picker-empty { font-size: 13px; }
+.work-shell .tk-multi-picker-add.tk-btn-icon { width: 26px; min-height: 26px; height: 26px; padding: 0; }
+.work-shell .tk-person-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px 1px 2px;
+  border: 1px solid var(--tk-border);
+  border-radius: 999px;
+  background: var(--tk-surface);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.work-shell .tk-person-chip.is-inactive { opacity: 0.7; border-style: dashed; }
+.work-shell .tk-person-chip small { color: var(--tk-text-3); }
+
+/* ---- РБ-058: autosave state next to the field label -------------------------------------------------------------------- */
+.work-shell .tk-save-state { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; font-size: 11px; font-weight: 500; }
+.work-shell .tk-save-state.is-saving { color: var(--tk-text-3); }
+.work-shell .tk-save-state.is-saved { color: var(--tk-success); }
+.work-shell .tk-save-state.is-error { color: var(--tk-danger); white-space: normal; }
+.work-shell .task-props dt { display: flex; align-items: center; gap: 6px; }
+
+/* ---- «calendar + time» -------------------------------------------------------------------------------------------------- */
+.work-shell .tk-dtp { display: inline-flex; max-width: 100%; }
+.work-shell .tk-dtp-trigger { gap: 6px; max-width: 100%; }
+.work-shell .tk-dtp-trigger.is-empty .tk-dtp-value { color: var(--tk-text-3); font-weight: 500; }
+.work-shell .tk-dtp-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-shell .tk-dtp-warning .tk-dtp-trigger { border-color: #f59e0b; background: #fffbeb; color: #92400e; }
+.work-shell .tk-dtp-danger .tk-dtp-trigger { border-color: #fca5a5; color: #b91c1c; }
+.work-shell .tk-dtp-panel { width: 292px; padding: 10px; }
+.work-shell .tk-dtp-body { display: grid; gap: 8px; }
+.work-shell .tk-dtp-manual input { width: 100%; }
+.work-shell .tk-dtp-month { display: flex; align-items: center; justify-content: space-between; gap: 6px; text-transform: capitalize; }
+.work-shell .tk-dtp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.work-shell .tk-dtp-weekday { text-align: center; font-size: 11px; color: var(--tk-text-3); text-transform: capitalize; padding: 2px 0; }
+.work-shell button.tk-dtp-day {
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tk-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.work-shell button.tk-dtp-day:hover:not(:disabled) { background: var(--tk-primary-soft); }
+.work-shell button.tk-dtp-day.is-outside { color: var(--tk-text-3); }
+.work-shell button.tk-dtp-day.is-today { border-color: var(--tk-primary); }
+.work-shell button.tk-dtp-day.is-selected { background: var(--tk-primary); color: #fff; }
+.work-shell button.tk-dtp-day:disabled { opacity: 0.35; cursor: not-allowed; }
+.work-shell .tk-dtp-time { display: grid; gap: 6px; }
+.work-shell .tk-dtp-quick { display: flex; flex-wrap: wrap; gap: 4px; }
+.work-shell .tk-dtp-quick .tk-btn.is-active { border-color: var(--tk-primary); color: var(--tk-primary); background: var(--tk-primary-soft); }
+.work-shell .tk-dtp-select { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.work-shell .tk-dtp-select select { flex: 1; }
+.work-shell .tk-dtp-foot { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* ---- РБ-059: estimate --------------------------------------------------------------------------------------------------- */
+.work-shell .tk-estimate-trigger { gap: 6px; }
+.work-shell .tk-estimate-panel { width: 240px; padding: 6px; }
+.work-shell .tk-estimate-presets { display: grid; }
+.work-shell .tk-estimate-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; border-top: 1px solid var(--tk-border); }
+.work-shell .tk-estimate-custom label { display: grid; gap: 2px; font-size: 12px; color: var(--tk-text-2); }
+.work-shell .tk-estimate-custom .tk-estimate-text,
+.work-shell .tk-estimate-custom .tk-field-message,
+.work-shell .tk-estimate-custom button { grid-column: 1 / -1; }
+
+/* ---- РБ-065: rich text ------------------------------------------------------------------------------------------------- */
+.work-shell .tk-rich { overflow-wrap: anywhere; }
+.work-shell .tk-rich > :first-child { margin-top: 0; }
+.work-shell .tk-rich > :last-child { margin-bottom: 0; }
+.work-shell .tk-rich p { margin: 0 0 6px; }
+.work-shell .tk-rich ul,
+.work-shell .tk-rich ol { margin: 0 0 6px; padding-left: 22px; }
+.work-shell .tk-rich blockquote { margin: 0 0 6px; padding: 2px 10px; border-left: 3px solid var(--tk-border-strong); color: var(--tk-text-2); }
+.work-shell .tk-rich pre { margin: 0 0 6px; padding: 8px 10px; border-radius: 6px; background: #f1f5f9; overflow-x: auto; font-size: 12.5px; white-space: pre; }
+.work-shell .tk-rich code { padding: 0 3px; border-radius: 4px; background: #f1f5f9; font-size: 0.92em; }
+.work-shell .tk-rich pre code { padding: 0; background: none; }
+.work-shell .tk-rich h3,
+.work-shell .tk-rich .tk-rich-heading { margin: 4px 0 6px; font-size: 15px; font-weight: 700; }
+.work-shell .tk-rich a { color: var(--tk-primary); text-decoration: underline; }
+.work-shell .tk-rich-plain { white-space: pre-wrap; }
+.work-shell .tk-rich-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 0;
+  padding: 0 4px;
+  border: 1px solid var(--tk-border);
+  border-radius: 4px;
+  background: var(--tk-bg);
+  color: var(--tk-primary);
+  font: inherit;
+  font-size: 0.95em;
+  cursor: pointer;
+}
+.work-shell .tk-rich-editor { display: grid; gap: 0; border: 1px solid var(--tk-border-strong); border-radius: var(--tk-radius-sm); background: var(--tk-surface); }
+.work-shell .tk-rich-editor:focus-within { border-color: var(--tk-primary); box-shadow: 0 0 0 3px var(--tk-primary-soft); }
+.work-shell .tk-rich-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px; border-bottom: 1px solid var(--tk-border); }
+.work-shell button.tk-rich-tool {
+  min-height: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tk-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.work-shell button.tk-rich-tool:hover:not(:disabled) { background: var(--tk-bg); color: var(--tk-text); }
+/* the formats on at the caret / selection are pressed (bold, italic, strike, heading, lists, quote, code, link) */
+.work-shell button.tk-rich-tool.is-active,
+.work-shell button.tk-rich-tool[aria-pressed="true"] { background: var(--tk-primary-soft); border-color: var(--tk-primary); color: var(--tk-primary); }
+.work-shell button.tk-rich-tool.is-active:hover:not(:disabled) { background: var(--tk-primary-soft); color: var(--tk-primary); }
+.work-shell button.tk-rich-tool:focus-visible { outline: 2px solid var(--tk-primary); outline-offset: 1px; }
+.work-shell .tk-rich-tool-italic span { font-style: italic; font-family: Georgia, serif; }
+.work-shell .tk-rich-tool-strike span { text-decoration: line-through; }
+.work-shell .tk-rich-link { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.work-shell .tk-rich-link input { min-width: 180px; height: 28px; }
+.work-shell .tk-rich-area { position: relative; min-height: 110px; max-height: 360px; overflow-y: auto; padding: 8px 10px; outline: none; }
+.work-shell .tk-rich-editor.is-compact .tk-rich-area { min-height: 64px; }
+.work-shell .tk-rich-area:empty::before,
+.work-shell .tk-rich-area:has(> p:only-child > br:only-child)::before { content: attr(data-placeholder); position: absolute; left: 10px; top: 8px; color: var(--tk-text-3); pointer-events: none; }
+.work-shell .tk-rich-count { justify-self: end; padding: 0 8px 4px; font-size: 11px; color: var(--tk-text-3); }
+.work-shell .tk-rich-count.is-over { color: var(--tk-danger); }
+
+/* ---- РБ-066: attachments --------------------------------------------------------------------------------------------------- */
+.work-shell .task-workspace.is-dragging .task-section.is-drop-target { outline: 2px dashed var(--tk-primary); outline-offset: 4px; border-radius: var(--tk-radius-sm); background: var(--tk-primary-soft); }
+.work-shell .task-attachment-drop { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding: 10px; border: 2px dashed var(--tk-primary); border-radius: var(--tk-radius-sm); color: var(--tk-primary); font-weight: 600; }
+.work-shell .task-attachment-progress { display: block; width: 100%; height: 6px; margin: 2px 0; accent-color: var(--tk-primary); }
+.work-shell .task-attachment[data-state="too_large"] small,
+.work-shell .task-attachment[data-state="type"] small,
+.work-shell .task-attachment[data-state="empty"] small,
+.work-shell .task-attachment[data-state="failed"] small,
+.work-shell .task-attachment[data-state="upload_failed"] small { color: var(--tk-danger); }
+
+/* ---- РБ-069: timers --------------------------------------------------------------------------------------------------- */
+.work-shell button.work-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(360px, 40vw);
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  background: var(--tk-primary-soft);
+  color: #1e40af;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  /* UX 2026-12-28: one line always — the time never wraps, the task name gives way first */
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+.work-shell button.work-timer:hover { border-color: var(--tk-primary); }
+.work-shell button.work-timer > .tk-icon,
+.work-shell .work-timer-sep { flex: none; }
+.work-shell .work-timer-time { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.work-shell .work-timer-task { min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+@media (max-width: 1280px) {
+  .work-shell .work-timer-task { max-width: 140px; }
+}
+@media (max-width: 1100px) {
+  .work-shell .work-timer-sep,
+  .work-shell .work-timer-task { display: none; }
+}
+.work-shell button.work-timer.is-paused { border-color: var(--tk-border-strong); background: var(--tk-bg); color: var(--tk-text-2); }
+.work-shell button.work-timer.is-long { border-color: #f59e0b; background: #fffbeb; color: #92400e; }
+.work-shell .work-timer-alert { color: #d97706; }
+.work-shell .task-timer-plate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  background: var(--tk-primary-soft);
+  color: #1e40af;
+}
+.work-shell .task-timer-plate.is-paused { border-color: var(--tk-border-strong); background: var(--tk-bg); color: var(--tk-text-2); }
+.work-shell .task-timer-plate.is-long { border-color: #f59e0b; background: #fffbeb; color: #92400e; }
+.work-shell .task-timer-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .work-shell button.work-timer { max-width: none; padding: 0 8px; gap: 4px; }
+}
+@media (max-width: 480px) {
+  /* phones: the time keeps its full width (paused / > 10 h stay visible by colour) */
+  .work-shell button.work-timer { flex: none; padding: 0 7px; }
+  .work-shell button.work-timer > .tk-icon { display: none; }
+}
+
+/* ---- РБ-070: time tracking ------------------------------------------------------------------------------------------- */
+.work-shell .task-time { display: grid; gap: 10px; }
+.work-shell .task-time-summary { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; }
+.work-shell .task-time-summary div { display: grid; gap: 2px; }
+.work-shell .task-time-summary dt { font-size: 12px; color: var(--tk-text-3); }
+.work-shell .task-time-summary dd { margin: 0; font-weight: 700; }
+.work-shell .task-time-total dd { color: var(--tk-primary); }
+.work-shell .task-time-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.work-shell .task-time-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--tk-border);
+  border-radius: var(--tk-radius-sm);
+}
+.work-shell .task-time-entry.is-editing { display: block; }
+.work-shell .task-time-who { font-weight: 600; }
+.work-shell .task-time-date { color: var(--tk-text-3); font-size: 12px; }
+.work-shell .task-time-comment { flex-basis: 100%; color: var(--tk-text-2); font-size: 13px; }
+.work-shell .task-time-actions { margin-left: auto; display: inline-flex; gap: 2px; }
+.work-shell .task-time-source-timer { background: var(--tk-primary-soft); color: #1e40af; }
+.work-shell .task-time-source-manual { background: #f1f5f9; color: #334155; }
+.work-shell .task-time-source-legacy { background: #fef3c7; color: #92400e; }
+.work-shell .task-time-form { display: grid; grid-template-columns: minmax(140px, 1fr) auto; gap: 8px; align-items: end; }
+.work-shell .task-time-form .task-time-note,
+.work-shell .task-time-form .tk-field-message,
+.work-shell .task-time-form .tk-row { grid-column: 1 / -1; }
+
+/* ---- РБ-064: planned date ------------------------------------------------------------------------------------------- */
+.work-shell .task-tree-planned.is-late .task-tree-date,
+.work-shell .task-planned-late { color: #92400e; background: #fef3c7; border-radius: 4px; padding: 0 4px; }
+.work-shell .task-planned-late-note { display: block; color: #92400e; font-size: 12px; }
+.work-shell .col-planned { width: 144px; }
+
+/* ---- РБ-061: subtask sprint chip ------------------------------------------------------------------------------------- */
+.work-shell button.task-subtask-sprint.is-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: 999px;
+  background: var(--tk-surface);
+  color: var(--tk-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.work-shell button.task-subtask-sprint.is-button:hover { border-color: var(--tk-primary); color: var(--tk-primary); }
+.work-shell .task-subtask-sprint-panel { min-width: 180px; padding: 4px; }
+
+/* ---- РБ-067: duplicate dialog ------------------------------------------------------------------------------------------- */
+.work-shell .task-duplicate-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 0; padding: 0; border: 0; }
+.work-shell .task-duplicate-options legend { margin-bottom: 6px; font-weight: 600; }
+.work-shell .task-duplicate-files { margin: 0; padding-left: 18px; }
+.work-shell .task-duplicate-files li[data-state="failed"] { color: var(--tk-danger); }
+@media (max-width: 560px) {
+  .work-shell .task-duplicate-options { grid-template-columns: 1fr; }
+}
+
+/* ---- РБ-055 / РБ-056: role matrix, inactive rows --------------------------------------------------------------------- */
+.work-shell .access-matrix { display: grid; gap: 10px; }
+.work-shell .access-matrix-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.work-shell .access-matrix-wrap { max-height: 70vh; overflow: auto; }
+.work-shell .access-matrix-table { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 13px; }
+.work-shell .access-matrix-table th,
+.work-shell .access-matrix-table td { padding: 6px 8px; border-bottom: 1px solid var(--tk-border); text-align: center; vertical-align: middle; }
+/* UX 2026-12-28/29: headers align at the bottom and a role the viewer may not edit («Власник» for an administrator) keeps an
+   empty place of the action buttons — so every name, «Користувачів: N» and the buttons stand on the same lines, also when a
+   long name («Працівник виробництва») wraps: it grows upwards */
+.work-shell .access-matrix-table thead th { position: sticky; top: 0; z-index: 2; background: var(--tk-surface); min-width: 120px; vertical-align: bottom; }
+.work-shell .access-matrix-table .access-matrix-perm { position: sticky; left: 0; z-index: 1; min-width: 240px; background: var(--tk-surface); text-align: left; font-weight: 500; }
+.work-shell .access-matrix-table thead .access-matrix-perm { z-index: 3; }
+.work-shell .access-matrix-perm small { display: block; color: var(--tk-text-3); font-size: 11px; font-weight: 400; }
+.work-shell .access-matrix-group th { background: var(--tk-bg); text-align: left; font-weight: 700; position: sticky; left: 0; }
+.work-shell .access-matrix-role { display: grid; justify-items: center; gap: 2px; }
+.work-shell button.access-matrix-role-name { min-height: 0; padding: 0; border: 0; background: none; color: var(--tk-text); font-weight: 700; cursor: pointer; }
+.work-shell button.access-matrix-role-name:hover { color: var(--tk-primary); text-decoration: underline; }
+/* the role actions are two visible icon buttons under the counter (instead of a «⋮» menu) */
+.work-shell .access-matrix-role-actions { display: inline-flex; justify-content: center; gap: 4px; margin-top: 2px; }
+.work-shell .access-matrix-role-actions.is-placeholder { display: block; height: 30px; }
+.work-shell .access-matrix-role-actions .tk-btn { width: 30px; min-width: 30px; min-height: 30px; padding: 0; border: 1px solid var(--tk-border); color: var(--tk-text-2); }
+.work-shell .access-matrix-role-actions .tk-btn:hover:not(:disabled) { border-color: var(--tk-primary); color: var(--tk-primary); background: var(--tk-primary-soft); }
+.work-shell .access-matrix-role-actions .access-matrix-role-danger:hover:not(:disabled) { border-color: var(--tk-danger); color: var(--tk-danger); background: var(--tk-danger-soft); }
+.work-shell .access-matrix-table .is-inactive { opacity: 0.55; }
+.work-shell .access-matrix-table input[type="checkbox"] { width: 16px; height: 16px; }
+.work-shell .dictionary-row.is-inactive,
+.work-shell tr.is-inactive { opacity: 0.6; }
+.work-shell .admin-departments { margin-bottom: 20px; }
+/* «Показати неактивні» in the employee filters: check box and text on ONE line, at the height of the selects next to it
+   (the column layout of `.admin-filters > label` must not stack them) */
+.tasks-app.work-shell .admin-filters > label.tk-check {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  align-self: end;
+  gap: 8px;
+  margin: 12px 0; /* the same outer margin as the neighbouring field labels (legacy `.tasks-app label`), so the bottoms align */
+  min-height: 38px; /* the height of the filter selects */
+  white-space: nowrap;
+}
+
+/* РБ-057: the department colour in filter options */
+.work-shell .tk-dept-dot { display: inline-block; flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--dept-fg); border: 2px solid var(--dept-bg); box-shadow: 0 0 0 1px var(--dept-line); }
+.work-shell .access-journal { margin-top: 16px; }
+.work-shell .access-journal h3 { margin: 0 0 8px; font-size: 15px; }
+.work-shell .access-journal table { font-size: 13px; }
+
+/* ==== Stage 5, sections 5–6 (РБ-071 … РБ-082) ==================================================================== */
+/* ---- РБ-071: the column registry table — widths and responsive rules by class (columns are in the person's order) -- */
+.work-shell .task-tree.has-columns :is(th, td) { display: table-cell; }
+.work-shell .task-tree.has-columns { min-width: max(980px, calc(var(--tk-cols, 5) * 132px + 400px)); }
+.work-shell .task-tree.has-columns .tk-colw { width: 132px; }
+.work-shell .task-tree.has-columns :is(.tk-colw-status) { width: 140px; }
+.work-shell .task-tree.has-columns :is(.tk-colw-assignee, .tk-colw-participants, .tk-colw-author) { width: 164px; }
+.work-shell .task-tree.has-columns :is(.tk-colw-departments, .tk-colw-tags) { width: 180px; }
+.work-shell .task-tree.has-columns :is(.tk-colw-priority, .tk-colw-estimate, .tk-colw-actual) { width: 112px; }
+/* UX 2026-12-28: a date cell holds icon + date + (⚠ outside the sprint month) on one line — the overdue date is bold and the
+   late planned date has a tinted pill — so the date columns are sized for that content, not for a bare date. */
+.work-shell .task-tree.has-columns .tk-colw-deadline { width: 152px; }
+.work-shell .task-tree.has-columns .tk-colw-planned { width: 144px; }
+.work-shell .task-tree.has-columns .tk-colw-created { width: 124px; }
+@media (max-width: 900px) {
+  .work-shell .task-tree.has-columns td.tk-col-assignee .tk-person > .tk-truncate { display: none; }
+}
+.work-shell .tk-avatar-stack { display: inline-flex; align-items: center; }
+.work-shell .tk-avatar-stack > * + * { margin-left: -6px; }
+.work-shell .tk-avatar-more { margin-left: 4px; font-size: 12px; color: var(--tk-text-2); }
+/* ---- РБ-072: editable cells ---------------------------------------------------------------------------------------- */
+.work-shell .tk-inline { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; }
+.work-shell .tk-inline.is-saving { opacity: 0.6; }
+.work-shell button.tk-inline-trigger {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 28px; padding: 2px 6px;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.work-shell button.tk-inline-trigger:hover, .work-shell button.tk-inline-trigger:focus-visible { border-color: var(--tk-border); background: var(--tk-surface); }
+.work-shell .tk-inline-panel { min-width: 220px; max-height: var(--tk-popover-max-height, 360px); overflow: auto; }
+.work-shell .tk-inline-options { display: grid; gap: 2px; }
+.work-shell .tk-inline-search { width: 100%; margin-bottom: 6px; }
+.work-shell .tk-inline .tk-multi-picker { flex-wrap: nowrap; overflow: hidden; }
+.work-shell .tk-inline .tk-estimate-trigger, .work-shell .tk-inline .tk-inline-date button { min-height: 28px; }
+.work-shell .sprint-inline-error { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+/* ---- РБ-077: tag chips ---------------------------------------------------------------------------------------------- */
+.work-shell .tk-tag-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.work-shell .tk-tag-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 8px;
+  border: 1px solid var(--dept-line, var(--tk-border)); border-radius: 6px; background: var(--dept-bg, var(--tk-bg)); color: var(--dept-fg, var(--tk-text-2));
+  font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap;
+}
+.work-shell .tk-tag-chip-name { overflow: hidden; text-overflow: ellipsis; }
+.work-shell .tk-tag-chip.is-inactive { opacity: 0.75; border-style: dashed; }
+.work-shell .tk-tag-chip.is-compact { padding: 0 6px; font-size: 11px; line-height: 16px; }
+.work-shell button.tk-tag-create { margin-top: 6px; width: 100%; justify-content: flex-start; }
+.work-shell .task-tags-all { align-self: end; }
+/* ---- РБ-071 «Колонки» ---------------------------------------------------------------------------------------------------- */
+.work-shell .tk-columns-menu { display: grid; gap: 6px; min-width: 260px; }
+.work-shell .tk-columns-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 320px; overflow: auto; }
+.work-shell .tk-columns-item { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 6px; }
+.work-shell .tk-columns-item.is-dragging { opacity: 0.5; }
+.work-shell .tk-columns-item .tk-check { flex: 1; min-width: 0; }
+.work-shell .tk-columns-handle { cursor: grab; color: var(--tk-text-3, #94a3b8); letter-spacing: -2px; }
+.work-shell .tk-columns-move { display: inline-flex; }
+.work-shell .tk-columns-fixed { margin: 0; font-size: 12px; }
+/* ---- РБ-076: «Фільтри змінено» ----------------------------------------------------------------------------------------- */
+.work-shell .sprint-view-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0; }
+.work-shell .sprint-view-changed { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+/* ---- РБ-078 «Підсумки» --------------------------------------------------------------------------------------------- */
+.work-shell .sprint-summary { margin: 4px 0 8px; }
+.work-shell .sprint-summary-body { margin-top: 6px; padding: 12px; border: 1px solid var(--tk-border); border-radius: var(--tk-radius, 8px); background: var(--tk-surface); }
+.work-shell .sprint-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; }
+.work-shell .sprint-summary-item { display: grid; gap: 4px; }
+.work-shell .sprint-summary-item.is-wide { grid-column: 1 / -1; }
+.work-shell .sprint-summary-item dt { font-size: 12px; color: var(--tk-text-2); }
+.work-shell .sprint-summary-item dd { margin: 0; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.work-shell .sprint-summary-statuses { gap: 6px; }
+.work-shell button.sprint-summary-status { cursor: pointer; }
+.work-shell .sprint-summary-figure { font-size: 20px; font-weight: 700; background: none; border: 0; padding: 0; color: inherit; min-height: 0; }
+.work-shell button.sprint-summary-figure:not(:disabled) { cursor: pointer; text-decoration: underline dotted; }
+.work-shell .sprint-summary-figure.is-danger { color: #b91c1c; }
+.work-shell .sprint-summary-note { margin: 8px 0 0; font-size: 12px; }
+/* ---- РБ-073 «+ Додати завдання» -------------------------------------------------------------------------------------- */
+.work-shell button.sprint-quick-add { display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 2px 44px; padding: 4px 8px; border: 0; background: none; color: var(--tk-text-2); cursor: pointer; }
+.work-shell button.sprint-quick-add:hover { color: var(--tk-primary, #2563eb); }
+.work-shell .sprint-quick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px 44px; }
+.work-shell .sprint-quick-title { flex: 1 1 240px; min-width: 0; }
+.work-shell .sprint-quick-error { flex-basis: 100%; margin: 0; }
+@media (max-width: 600px) {
+  .work-shell button.sprint-quick-add, .work-shell .sprint-quick-row { margin-left: 8px; }
+}
+/* ---- РБ-074 bulk bar at the bottom ----------------------------------------------------------------------------------- */
+.work-shell .sprint-bulkbar { position: sticky; bottom: 8px; z-index: 5; flex-wrap: wrap; box-shadow: 0 6px 24px rgb(15 23 42 / 0.16); }
+.work-shell .tk-bulk-skipped { margin: 4px 0 0; padding-left: 18px; }
+/* ---- РБ-075 copied / РБ-081 pop-ups ----------------------------------------------------------------------------------- */
+.work-shell .tk-copy-toast, .work-shell .tk-notification-toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; }
+.work-shell .tk-copy-toast { padding: 10px 14px; border-radius: 8px; background: #0f172a; color: #fff; font-weight: 600; }
+.work-shell .tk-copy-url { width: 100%; font-family: ui-monospace, monospace; }
+.work-shell .tk-notification-toasts { display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); }
+.work-shell .tk-notification-toast { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--tk-border); border-radius: 10px; background: var(--tk-surface); box-shadow: 0 8px 24px rgb(15 23 42 / 0.18); }
+.work-shell button.tk-notification-toast-body { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.work-shell .tk-notification-toast-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tk-text-2); }
+.work-shell button.tk-notification-toast-close { min-height: 0; padding: 0 4px; border: 0; background: none; font-size: 18px; line-height: 1; cursor: pointer; }
+.work-shell .work-notification-list li.is-background, .work-shell li.is-background { opacity: 0.85; }
+/* ---- РБ-081 settings ---------------------------------------------------------------------------------------------------- */
+.work-shell .tk-notification-modes { display: grid; gap: 0; margin: 12px 0 0; padding: 0; list-style: none; }
+.work-shell .tk-notification-modes li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-bottom: 1px solid var(--tk-border); }
+.work-shell .tk-notification-modes li:last-child { border-bottom: 0; }
+.work-shell .tk-notification-mode-label { font-weight: 600; }
+/* one framed three-way choice per type; the chosen mode is filled and checked so it reads at a glance (UX 2026-12-28).
+   Scoped through .tasks-dialog: the dialog's rule for bare buttons is stronger than .tk-segment and hid the choice. */
+.tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(108px, 1fr);
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--tk-border-strong);
+  border-radius: var(--tk-radius-sm);
+  background: var(--tk-surface);
+}
+.tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tk-text-2);
+  font-size: 14px;
+  font-weight: 500;
+  gap: 6px;
+}
+.tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment button + button { border-left: 1px solid var(--tk-border); }
+.tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--tk-bg); color: var(--tk-text); }
+.tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment button[aria-pressed="true"],
+.tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment button[aria-pressed="true"]:hover {
+  background: var(--tk-primary);
+  color: #fff;
+  font-weight: 600;
+}
+.tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment button[aria-pressed="true"]::before { content: "✓"; content: "✓" / ""; font-weight: 700; }
+.tasks-app.work-shell .tasks-dialog > .tasks-app > .tk-dialog-foot.tk-notification-settings-actions { align-items: center; }
+.work-shell .tk-notification-settings-status { margin-right: auto; color: var(--tk-text-3); font-size: 13px; }
+.work-shell .tk-notification-settings-status.is-saved { color: var(--tk-success); font-weight: 600; }
+.work-shell .tk-notification-settings-status.is-saved::before { content: "✓ "; }
+@media (max-width: 640px) {
+  .work-shell .tk-notification-modes li { flex-direction: column; align-items: stretch; }
+  .tasks-app.work-shell .tasks-dialog .tk-notification-modes .tk-segment { display: grid; grid-auto-columns: 1fr; }
+  .tasks-app.work-shell .tasks-dialog > .tasks-app > .tk-dialog-foot.tk-notification-settings-actions { flex-wrap: wrap; }
+}
+/* ---- РБ-079 «Команда» ------------------------------------------------------------------------------------------------------ */
+.work-shell .team-table { min-width: 860px; }
+.work-shell .team-table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
+.work-shell button.team-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; min-height: 0; }
+.work-shell button.team-person { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; min-height: 0; }
+.work-shell button.team-person:hover span { text-decoration: underline; }
+.work-shell .team-overdue { color: #b91c1c; font-weight: 600; }
+.work-shell .team-note { margin: 8px 12px; font-size: 12px; }
+.work-shell .team-page .tk-field-inline select { min-height: 32px; }
+/* ---- РБ-077 admin ----------------------------------------------------------------------------------------------------------- */
+.work-shell .admin-tags { margin-bottom: 24px; }
+/* UX 2026-12-28: the create / edit dialog of «Теги» (and «Відділи»): fields start at the left edge instead of being centred by the
+   legacy `.tasks-app label` flex rule, the palette is one compact block (no 12 px label margins), the chosen colour is named. */
+.work-shell .admin-tag-form { display: grid; gap: 14px; margin: 4px 0 0; text-align: left; }
+.work-shell :is(.admin-tag-form, .admin-department-form) .tk-field { align-items: stretch; }
+.work-shell :is(.admin-tag-form, .admin-department-form) .tk-field > .tk-palette { justify-self: start; align-self: flex-start; }
+.work-shell .admin-department-form > .tk-dept-chip { justify-self: start; }
+.work-shell .admin-tag-color-name { font-weight: 400; color: var(--tk-text-3); }
+.work-shell .admin-tag-preview > span:last-child { display: flex; min-height: 28px; align-items: center; }
+.work-shell .admin-toolbar-dictionary { gap: 16px; }
+.work-shell .admin-toolbar-dictionary > h3 { margin-right: auto; }
+.work-shell .admin-toolbar-dictionary > .tk-check { margin: 0; }

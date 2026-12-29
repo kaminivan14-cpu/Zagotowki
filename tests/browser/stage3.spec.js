@@ -74,7 +74,8 @@ test('РБ-030 / РБ-031: completion asks once (open checklist + no recorded ti
  const { commands } = await setup(page, { path: '/?task=5', details: details(task, { checklist: [{ id: 1, text: 'A', completed: false }, { id: 2, text: 'B', completed: false }, { id: 3, text: 'C', completed: true }] }) })
  const d = page.getByRole('dialog'); await expect(d.getByRole('heading', { name: /Перевірити склад/ })).toBeVisible()
  const head = d.locator('.task-workspace-head'), before = await head.boundingBox()
- await d.getByRole('button', { name: '→ Виконано', exact: true }).click()
+ // Stage 5 (РБ-060): no next-step button on the right of the header; the chip under the title changes the status
+ await d.locator('.task-workspace-badges').getByRole('button', { name: /Змінити статус/ }).click(); await page.getByRole('menuitemradio', { name: 'Виконано', exact: true }).click()
  const confirm = page.getByRole('dialog', { name: 'Виконано' })
  await expect(confirm).toContainText('У чек-листі 2 невиконаних пунктів. Все одно завершити?')
  await expect(confirm.getByText('Додатковий час не буде записано', { exact: true })).toHaveCount(1)
@@ -89,7 +90,8 @@ test('РБ-031: a refused completion is explained once, next to the action, with
  await setup(page, { path: '/?task=5', details: details(task, { incomplete_children: 1, timer: { running: false, mine: false, sessions: 2, minutes: 40 } }),
   overrides: { tasks_command: a => (a.p_action === 'status' ? { status: 400, body: { code: 'P0001', message: 'SUBTASKS_INCOMPLETE' } } : { id: 5, version: 4 }) } })
  const d = page.getByRole('dialog').first()
- await d.getByRole('button', { name: '→ Виконано', exact: true }).click()
+ // Stage 5 (РБ-060): no next-step button on the right of the header; the chip under the title changes the status
+ await d.locator('.task-workspace-badges').getByRole('button', { name: /Змінити статус/ }).click(); await page.getByRole('menuitemradio', { name: 'Виконано', exact: true }).click()
  const alert = page.getByRole('alert').filter({ hasText: 'Спочатку завершіть усі безпосередні підзавдання' })
  await expect(alert).toHaveCount(1)
  await expect(page.getByText(/Спочатку завершіть усі безпосередні підзавдання/)).toHaveCount(1) // no duplicate below the modal
@@ -105,7 +107,7 @@ test('РБ-031: a technical failure offers «Повторити» and succeeds o
  let attempts = 0
  await page.route('**/rest/v1/rpc/tasks_command', r => { if (r.request().postDataJSON()?.p_action === 'status' && ++attempts === 1) return r.abort('failed'); return r.fallback() })
  const d = page.getByRole('dialog').first()
- await d.getByRole('button', { name: '→ В роботі', exact: true }).click()
+ await d.locator('.task-workspace-badges').getByRole('button', { name: /Змінити статус/ }).click(); await page.getByRole('menuitemradio', { name: 'В роботі', exact: true }).click()
  const alert = page.getByRole('alert').filter({ hasText: 'Не вдалося підтвердити дію' })
  await alert.getByRole('button', { name: 'Повторити', exact: true }).click()
  await expect(alert).toHaveCount(0)
@@ -170,7 +172,10 @@ test('РБ-033: multi-select assignee / department filters with search, «Не �
  await panel.getByLabel('Олена', { exact: true }).check(); await panel.getByLabel('Не вказано', { exact: true }).check(); await page.keyboard.press('Escape')
  await expect(page.getByRole('button', { name: 'Виконавець (2)', exact: true })).toBeVisible()
  await page.getByRole('button', { name: 'Відділ', exact: true }).click()
- await expect(page.locator('.task-multi-panel')).toContainText('Старий відділ (архів)')
+ // Stage 5 (РБ-056): an inactive department is not offered by default, only found by search, marked «(неактивний)»
+ await expect(page.locator('.task-multi-panel')).not.toContainText('Старий відділ')
+ await page.locator('.task-multi-panel').getByRole('searchbox').fill('стар'); await expect(page.locator('.task-multi-panel')).toContainText('Старий відділ (неактивний)')
+ await page.locator('.task-multi-panel').getByRole('searchbox').fill('')
  await page.locator('.task-multi-panel').getByLabel('Маркетинг', { exact: true }).check(); await page.keyboard.press('Escape')
  // Stage 4: the planning page applies the РБ-033 filters to its rows; the chips name the same selection
  await expect(page.locator('.task-filter-chips')).toContainText('Виконавець: Олена, Не вказано'); await expect(page.locator('.task-filter-chips')).toContainText('Відділ: Маркетинг')
@@ -279,15 +284,17 @@ test('РБ-036: delete → «Завдання переміщено в кошик
  await expect(toast).toHaveCount(0)
 })
 
-test('РБ-034: the card shows an archived department «(архів)» and offers only active ones; a change is sent', async ({ page }) => {
+test('РБ-034 → РБ-062 (Stage 5): the card shows an inactive department «(неактивний)» and offers only active ones; a change is sent', async ({ page }) => {
  const task = s3(5, 'З відділом', { task_department_id: 7 })
- const { commands } = await setup(page, { path: '/?task=5', details: details(task, { task_department: { id: 7, name: 'Старий відділ', archived: true } }),
-  overrides: { tasks_context: () => ({ employee_id: 6, today: '2030-10-02', capabilities: ['tasks.access', 'tasks.create.self', 'tasks.assign'], categories: [], category_history: [], departments: [{ id: 1, name: 'Маркетинг', active: true }, { id: 7, name: 'Старий відділ', active: false }], settings: { company_timezone: 'Europe/Warsaw' } }) } })
- const select = page.getByRole('dialog').getByRole('combobox', { name: 'Відділ', exact: true })
- await expect(select.locator('option:checked')).toHaveText('Старий відділ (архів)')
- await expect(select.locator('option', { hasText: 'Старий відділ' })).toBeDisabled()
- await select.selectOption('1')
- await expect.poll(() => commands().find(c => c.p_action === 'set_department')?.p_args).toEqual({ task_id: 5, version: 3, department_id: 1 })
+ const { commands } = await setup(page, { path: '/?task=5', details: details(task, { task_department: { id: 7, name: 'Старий відділ', archived: true }, departments: [{ id: 7, name: 'Старий відділ', color: 'red', archived: true }], participants: [] }),
+  overrides: { tasks_context: () => ({ employee_id: 6, today: '2030-10-02', capabilities: ['tasks.access', 'tasks.create.self', 'tasks.assign'], categories: [], category_history: [], departments: [{ id: 1, name: 'Маркетинг', active: true }], department_directory: [{ id: 1, name: 'Маркетинг', active: true }, { id: 7, name: 'Старий відділ', active: false }], settings: { company_timezone: 'Europe/Warsaw' } }) } })
+ const field = page.getByRole('dialog').locator('#task-prop-department')
+ await expect(field.locator('.tk-dept-chip')).toContainText('Старий відділ(неактивний)')
+ await field.getByRole('button', { name: 'Змінити відділи' }).click()
+ const panel = page.locator('.tk-multi-picker-panel')
+ await expect(panel.locator('label')).toHaveText(['Маркетинг'])
+ await panel.getByRole('checkbox', { name: 'Маркетинг' }).check()
+ await expect.poll(() => commands().find(c => c.p_action === 'set_departments')?.p_args).toEqual({ task_id: 5, version: 3, department_ids: [7, 1] })
 })
 
 for (const width of [1024, 375])

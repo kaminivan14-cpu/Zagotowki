@@ -1,8 +1,45 @@
 import { tr } from "../i18n/runtime";
 import { orgLabels } from "./organization/labels";
-import { supabase } from "../supabase";
+import { supabase, supabaseUrl, supabaseKey } from "../supabase";
 import { operationKey, prepareOperation } from "./operations";
 export { operationKey } from "./operations";
+// QA fix D2: a request that must survive the page being reloaded / closed (fetch keepalive) needs the signed-in
+// user's own access token synchronously; it is followed from the auth client (never stored by this module).
+let accessToken = null,
+  tracking = false;
+export function trackSession() {
+  if (tracking || !supabase?.auth) return;
+  tracking = true;
+  supabase.auth.getSession?.().then(({ data }) => {
+    accessToken = data?.session?.access_token || null;
+  }).catch(() => {});
+  supabase.auth.onAuthStateChange?.((_event, session) => {
+    accessToken = session?.access_token || null;
+  });
+}
+// the environment a browser-side record belongs to (the project of VITE_SUPABASE_URL): UAT and PROD never share one
+export function environmentScope() {
+  try {
+    return new URL(supabaseUrl).hostname.split(".")[0] || "default";
+  } catch {
+    return "default";
+  }
+}
+// POST an RPC with keepalive and the current session; false when it cannot be started (the caller keeps the change)
+export function sendKeepalive(name, args) {
+  if (!accessToken || !supabaseUrl || typeof fetch !== "function") return false;
+  try {
+    void fetch(`${supabaseUrl}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      keepalive: true,
+      headers: { apikey: supabaseKey, Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    }).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
 export async function read(name, args = {}) {
   const { data, error } = await supabase.rpc(name, args);
   if (error) throw error;
@@ -129,6 +166,9 @@ export const errors = {
   SELF_DEACTIVATION: "Не можна деактивувати власний обліковий запис.",
   OWNER_ONLY:
     "Лише власник може призначати, змінювати чи деактивувати власників і адміністраторів.",
+  // before LAST_OWNER: the lookup takes the first code contained in the message
+  LAST_OWNER_MANAGER:
+    "Не можна прибрати останнього власника з «Керуванням власниками» та «Керуванням ролями». Спершу надайте ці права іншому власнику.",
   LAST_OWNER: "Не можна прибрати останнього активного власника.",
   SELF_ROLE_CHANGE: "Не можна змінити власну роль.",
   EMPLOYEE_ARCHIVED: "Архівного працівника не можна відновити тут.",

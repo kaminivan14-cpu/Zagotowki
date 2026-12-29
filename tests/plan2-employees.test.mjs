@@ -84,11 +84,12 @@ test('У-018 deactivation: counts, optional reassignment, immediate loss of acce
  await h.as(2); await h.cmd('create', { title: 'More work', assigned_to_employee_id: 5 })
  await h.as(2); const tpl = await h.cmd('recurring_create', { template: { title: 'Five daily', assigned_to_employee_id: 5, recurrence: { frequency: 'daily', time: '09:00', starts_on: '2026-11-23' } } })
  await h.as(6); const preview = (await h.db.query('SELECT public.tasks_employee_deactivation_preview(5) v')).rows[0].v
- assert.equal(preview.active_tasks, 33); assert.equal(preview.recurring_templates, 1) // 2 tasks + 31 generated instances
+ // 2 tasks + the daily instances up to the end of the 4th sprint (РБ-080: 23.11.2026 … 28.02.2027 = 98)
+ assert.equal(preview.active_tasks, 100); assert.equal(preview.recurring_templates, 1)
  await h.as(2); await assert.rejects(h.cmd('employee_deactivate', { employee_id: 5 }), /TASKS_DENIED/)
  await h.as(6); await assert.rejects(h.cmd('employee_deactivate', { employee_id: 6 }), /SELF_DEACTIVATION/)
  await h.as(6); const r = await h.cmd('employee_deactivate', { employee_id: 5, reassign_tasks_to: 2, reassign_templates_to: 2 })
- assert.deepEqual([r.status, r.reassigned_tasks, r.reassigned_templates], ['deactivated', 33, 1])
+ assert.deepEqual([r.status, r.reassigned_tasks, r.reassigned_templates], ['deactivated', 100, 1])
  // the old session of employee 5 is refused at once, server-side (has_permission requires an active employee)
  await h.as(5); await assert.rejects(h.cmd('comment', { task_id: t1.id, version: 99, text: 'after leaving' }), /TASKS_DENIED|Brak aktywnego konta/)
  await assert.rejects(h.db.query(`SELECT public.tasks_list('{}'::jsonb)`), /TASKS_DENIED|Brak aktywnego konta/)

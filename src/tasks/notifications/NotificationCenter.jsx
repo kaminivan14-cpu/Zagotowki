@@ -174,7 +174,7 @@ export default function NotificationCenter({
                 {items.map((n) => {
                   const text = notificationText(n);
                   return (
-                    <li key={n.id} className={n.read_at ? "" : "is-unread"}>
+                    <li key={n.id} className={`${n.read_at ? "" : "is-unread"} ${n.delivery === "background" ? "is-background" : ""}`.trim() || undefined} data-delivery={n.delivery || undefined}>
                       <button
                         type="button"
                         className="work-notification"

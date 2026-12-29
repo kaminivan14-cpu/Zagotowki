@@ -17,7 +17,7 @@ test('РБ-027: Create defaults to Ordinary; switching to Recurring and Process 
  await expect(type.getByRole('button', { name: 'Звичайне завдання' })).toHaveAttribute('aria-pressed', 'true')
  await expect(d.getByRole('combobox', { name: 'Повторювати завдання' })).toHaveCount(0) // РБ-022
  await d.getByLabel('Назва', { exact: true }).fill('Daily із керівником'); await d.getByLabel('Опис', { exact: true }).fill('15 хвилин')
- await type.getByRole('button', { name: 'Процес' }).click(); await expect(d.getByLabel('Назва', { exact: true })).toHaveValue('Daily із керівником'); await expect(d.getByLabel('Опис', { exact: true })).toHaveValue('15 хвилин')
+ await type.getByRole('button', { name: 'Процес' }).click(); await expect(d.getByLabel('Назва', { exact: true })).toHaveValue('Daily із керівником'); await expect(d.getByRole('textbox', { name: 'Опис', exact: true })).toHaveText('15 хвилин') // Stage 5 (РБ-065): rich editor
  await type.getByRole('button', { name: 'Періодичне завдання' }).click(); await expect(d.getByLabel('Назва', { exact: true })).toHaveValue('Daily із керівником')
  await expect(d.getByLabel('Дедлайн', { exact: true })).toHaveCount(0)
  await d.getByRole('combobox', { name: 'Повторення' }).selectOption('weekdays')

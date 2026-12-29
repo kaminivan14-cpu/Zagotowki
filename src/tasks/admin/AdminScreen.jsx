@@ -12,6 +12,9 @@ import { TaskFeedback } from "../feedback";
 import { read, errorText } from "../client";
 import TasksDialog from "../components/ui/TasksDialog";
 import { adminTabs, systemRoles, productionRoles, roleName } from "./labels";
+import { activeCustomRoles } from "./roleRegistry";
+import DepartmentDirectory from "./DepartmentDirectory";
+import TagDirectory from "./TagDirectory";
 import TaskSettingsScreen from "../screens/TaskSettingsScreen";
 import OrganizationScreen from "../organization/OrganizationScreen";
 import TasksButton from "../components/ui/TasksButton";
@@ -103,6 +106,9 @@ function FullAdminScreen(props) {
     // РБ-028: new employees only through the shared canonical form (EmployeeCreateForm); `edit` edits existing ones
     [creating, setCreating] = useState(false),
     [category, setCategory] = useState(null),
+    // РБ-056: inactive records are hidden by default in every directory list
+    [showInactiveCategories, setShowInactiveCategories] = useState(false),
+    [showInactiveEmployees, setShowInactiveEmployees] = useState(false),
     [filters, setFilters] = useState({ department: "", role: "", active: "" }),
     // РБ-028: one access lookup per load — Plan 2 rows, legacy invitation rows, or none (src/auth/accessSource.js)
     [accessInfo, setAccessInfo] = useState(null),
@@ -224,14 +230,16 @@ function FullAdminScreen(props) {
                     }
                   >
                     <option value="">{tr("Усі ролі")}</option>
-                    {Object.entries({ ...systemRoles, ...productionRoles }).map(
-                      ([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ),
-                    )}
+                    {[...Object.keys(systemRoles), ...activeCustomRoles(), ...Object.keys(productionRoles)].map((k) => (
+                      <option key={k} value={k}>
+                        {roleName(k)}
+                      </option>
+                    ))}
                   </select>
+                </label>
+                <label className="tk-check admin-show-inactive">
+                  <input type="checkbox" checked={showInactiveEmployees} onChange={(e) => setShowInactiveEmployees(e.target.checked)} />
+                  {tr("Показати неактивні")}
                 </label>
                 <label>
                   {tr("Статус")}
@@ -276,11 +284,12 @@ function FullAdminScreen(props) {
                           (!filters.department ||
                             String(e.department_id) === filters.department) &&
                           (!filters.role || e.role === filters.role) &&
+                          (showInactiveEmployees || filters.active === "false" || (e.active && !e.archived)) &&
                           (!filters.active ||
                             String(e.active) === filters.active),
                       )
                       .map((e) => (
-                        <tr key={e.id}>
+                        <tr key={e.id} className={e.active && !e.archived ? "" : "is-inactive"}>
                           <td className="admin-employee-name">{e.name}</td>
                           <td>
                             <span className={`tk-badge ${e.archived || !e.active ? "tk-badge-gray" : "tk-badge-green"}`}>
@@ -329,6 +338,11 @@ function FullAdminScreen(props) {
                             >
                               {tr("Редагувати")}
                             </TasksButton>
+                            {!e.active && !e.archived && !access && e.id !== context.employee_id && canAssignRole(actor, e.role) && (
+                              <TasksButton size="sm" icon="repeat" disabled={busy} onClick={() => run("employee_reactivate", { employee_id: e.id })}>
+                                {tr("Відновити")}
+                              </TasksButton>
+                            )}
                             {access ? (
                               e.id !== context.employee_id &&
                               canAssignRole(actor, e.role) && (
@@ -377,14 +391,30 @@ function FullAdminScreen(props) {
             </>
           )}
           {tab === "access" && (
-            <AccessScreen directory={data} revision={revision} />
+            <AccessScreen directory={data} revision={revision} run={run} busy={busy} />
           )}
           {tab === "dictionaries" && (
             <>
-              <div className="admin-toolbar">
+              {/* РБ-057 / П-26: departments with palette colours (dictionaries.manage) */}
+              <DepartmentDirectory
+                departments={data.departments}
+                canManage={context.capabilities.includes("dictionaries.manage")}
+                run={run}
+                busy={busy}
+              />
+              {/* РБ-077: the tag directory (dictionaries.manage) */}
+              <TagDirectory run={run} busy={busy} revision={revision} />
+              <div className="admin-toolbar admin-toolbar-dictionary">
                 <h3>{tr("Категорії завдань")}</h3>
+                <label className="tk-check">
+                  <input type="checkbox" checked={showInactiveCategories} onChange={(e) => setShowInactiveCategories(e.target.checked)} />
+                  {tr("Показати неактивні")}
+                </label>
                 <TasksButton
-                  type="submit"
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  icon="plus"
                   onClick={() =>
                     setCategory({ name: "", sort_order: 0, active: true })
                   }
@@ -392,8 +422,8 @@ function FullAdminScreen(props) {
                   {tr("Додати категорію")}
                 </TasksButton>
               </div>
-              {data.categories.map((c) => (
-                <article className="dictionary-row" key={c.id}>
+              {data.categories.filter((c) => showInactiveCategories || c.active).map((c) => (
+                <article className={`dictionary-row ${c.active ? "" : "is-inactive"}`.trim()} key={c.id}>
                   <div>
                     {c.parent_id && (
                       <small>
@@ -627,16 +657,16 @@ function FullAdminScreen(props) {
                     value={edit.role}
                     onChange={(e) => setEdit({ ...edit, role: e.target.value })}
                   >
-                    {!systemRoles[edit.role] && (
+                    {!systemRoles[edit.role] && !activeCustomRoles().includes(edit.role) && (
                       <option value={edit.role}>
                         {roleName(edit.role)} — {tr("чинна успадкована роль")}
                       </option>
                     )}
-                    {Object.entries(systemRoles)
-                      .filter(([k]) => canAssignRole(actor, k))
-                      .map(([k, v]) => (
+                    {[...Object.keys(systemRoles), ...activeCustomRoles()]
+                      .filter((k) => canAssignRole(actor, k))
+                      .map((k) => (
                       <option key={k} value={k}>
-                        {v}
+                        {roleName(k)}
                       </option>
                     ))}
                   </select>
@@ -751,8 +781,14 @@ function FullAdminScreen(props) {
                     }
                   >
                     <option value="">{tr("Без батьківської категорії")}</option>
+                    {/* РБ-056 / У-055: deactivated categories are never offered; a current inactive parent stays marked */}
+                    {category.parent_id && !data.categories.some((c) => c.id === category.parent_id && c.active) && (
+                      <option value={category.parent_id} disabled>
+                        {data.categories.find((c) => c.id === category.parent_id)?.name || `#${category.parent_id}`} {tr("(неактивний)")}
+                      </option>
+                    )}
                     {data.categories
-                      .filter((c) => c.id !== category.id)
+                      .filter((c) => c.id !== category.id && c.active)
                       .map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}

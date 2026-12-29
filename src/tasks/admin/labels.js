@@ -1,4 +1,5 @@
-import { localized } from "../../i18n/runtime.js";
+import { localized, tr } from "../../i18n/runtime.js";
+import { customRoleName, roleDirectory } from "./roleRegistry.js";
 export const systemRoles = localized({
   owner: "Власник",
   administrator: "Адміністратор",
@@ -29,8 +30,10 @@ export const adminTabs = localized({
   access: "Доступи",
   dictionaries: "Довідники",
 });
+// Stage 5 (РБ-055): a role created in «Доступи» shows its stored name; a renamed system role its new name
 export const roleName = (role) =>
-  systemRoles[role] || productionRoles[role] || "Інша роль";
+  customRoleName(role) || systemRoles[role] || productionRoles[role] || tr("Інша роль");
+export const roleIsKnown = (role) => Boolean(systemRoles[role] || productionRoles[role] || roleDirectory().some((r) => r.role === role));
 export const capabilityName = (code) =>
   ({
     "orders.cut": "Нарізання замовлень",
@@ -48,6 +51,7 @@ export const capabilityName = (code) =>
     "worktime.read.all": "Перегляд часу всіх працівників",
     "worktime.read.scope": "Перегляд часу в межах доступу",
     "tasks.access": "Вхід до модуля роботи",
+    "roles.manage": "Керування ролями",
     "tasks.admin": "Адміністрування роботи",
     "tasks.create.self": "Власні завдання",
     "tasks.create.request": "Запити на створення",

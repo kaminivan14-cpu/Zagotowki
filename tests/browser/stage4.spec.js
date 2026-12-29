@@ -125,7 +125,7 @@ test('РБ-046: «Перемістити в спринт…» keeps status and d
  await page.getByRole('dialog').getByRole('button', { name: 'Зрозуміло' }).click()
  preview = q => ({ task_ids: q.task_ids, roots: [], subtasks: 0, with_deadline: 0, active_state: [], generated: [], unassigned: [], denied: [], closed: [], target_open: true })
  for (const name of ['Нове завдання 11', 'TESST', 'Підготувати план на Q1']) await page.getByRole('checkbox', { name: `Вибрати: ${name}` }).check()
- await page.getByRole('button', { name: 'Перемістити вибрані…' }).click()
+ await page.getByRole('region', { name: 'Дії з вибраними завданнями' }).getByRole('button', { name: 'Спринт', exact: true }).click() // РБ-074 bar: «Спринт»
  await page.getByRole('option', { name: /Березень 2027/ }).click()
  await expect.poll(() => commands().find(c => c.p_action === 'sprint_move_bulk')?.p_args).toEqual({ task_ids: [107, 63, 72], sprint: 4 })
 })
@@ -209,4 +209,46 @@ test('РБ-043 / РБ-044 paging: 20 top-level rows per sprint block (pages rese
  expect((await chip.boundingBox()).height).toBeLessThanOrEqual(34)
  await expect(chip).not.toHaveCSS('background-color', 'rgb(15, 23, 42)')
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('РБ-050 UX: a deadline stays on one line inside its cell — plain, overdue (bold, clock) and with ⚠ outside the sprint month; desktop and tablet', async ({ page }) => {
+ await open(page, { extra: { rows: [...rows(), r(130, 'Прострочене з листопада', { overdue: true, deadline_at: '2026-11-28T16:00:00Z' }), r(131, 'Дедлайн у січні', { deadline_at: '2027-01-20T16:00:00Z' })] } })
+ for (const width of [1440, 900]) {
+  await page.setViewportSize({ width, height: 900 })
+  const december = section(page, 'Грудень 2026')
+  await expect(december.locator('tr', { hasText: 'Дедлайн у січні' }).locator('.sprint-deadline-warning')).toHaveCount(1)
+  const cells = await december.locator('.task-tree-date').evaluateAll(els => els.map(d => {
+   const b = d.getBoundingClientRect(), td = d.closest('td').getBoundingClientRect()
+   return { text: d.textContent.trim(), h: b.height, inside: b.left >= td.left && b.right <= td.right }
+  }))
+  expect(cells.length).toBeGreaterThan(5)
+  for (const c of cells) expect(c, `${width}: ${c.text}`).toMatchObject({ inside: true })
+  for (const c of cells) expect(c.h, `${width}: ${c.text}`).toBeLessThan(24) // one line, never «16.12.20 / 26»
+ }
+})
+
+test('РБ-048 UX: the view selector is never cut — one row when it fits, otherwise the actions go under the full title; the chosen view is marked, not just hovered', async ({ page }) => {
+ await open(page, { path: '/?view=active_sprint' })
+ await expect(page.getByRole('heading', { name: /Активний спринт · Релевантні мені/ })).toBeVisible()
+ const measure = () => page.evaluate(() => {
+  const h2 = document.querySelector('.tk-page-head .task-list-view-trigger h2'), t = document.querySelector('.tk-page-head .tk-page-title').getBoundingClientRect(), a = document.querySelector('.tk-page-head .tk-page-actions').getBoundingClientRect()
+  return { cut: h2.scrollWidth > h2.clientWidth + 1, text: h2.textContent.trim(), sameRow: Math.abs(a.y - t.y) < 8, overflowX: document.scrollingElement.scrollWidth > innerWidth }
+ })
+ for (const [width, sameRow] of [[1600, true], [1280, false], [1024, false], [375, false], [360, false]]) {
+  await page.setViewportSize({ width, height: 900 })
+  const m = await measure()
+  expect(m, `${width}`).toMatchObject({ cut: false, text: 'Активний спринт · Релевантні мені', sameRow, overflowX: false })
+ }
+ await page.setViewportSize({ width: 1440, height: 900 })
+ await page.getByRole('button', { name: 'Режим перегляду', exact: true }).click()
+ const chosen = page.getByRole('option', { name: /Релевантні мені/ }), other = page.getByRole('option', { name: /Всі завдання/ })
+ await expect(chosen).toHaveAttribute('aria-selected', 'true')
+ await other.hover()
+ const look = l => l.evaluate(b => ({ bg: getComputedStyle(b).backgroundColor, bar: getComputedStyle(b).boxShadow, mark: getComputedStyle(b.querySelector('strong'), '::after').content, color: getComputedStyle(b.querySelector('strong')).color }))
+ const c = await look(chosen), o = await look(other)
+ expect(c.bg).not.toBe(o.bg) // a hovered option no longer looks chosen
+ expect(c.mark).toContain('✓')
+ expect(o.mark).not.toContain('✓')
+ expect(c.color).not.toBe(o.color)
+ expect(c.bar).not.toBe('none')
 })

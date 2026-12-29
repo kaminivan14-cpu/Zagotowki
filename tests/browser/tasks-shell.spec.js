@@ -114,7 +114,7 @@ for(const width of [375,1440])test(`task workspace: breadcrumb, description, sub
  await expect(d.locator('.task-activity-changes')).toContainText('Дедлайн');await expect(d.locator('.task-activity-comment')).toHaveText('Перевірте рецептуру');await expect(d.getByText('Щотижня (Пн, Ср)')).toBeVisible()
  await activity.click();await expect(activity).toHaveAttribute('aria-expanded','false')
  await shot(page,`workspace-${width}`)
- await d.getByRole('button',{name:'Додати опис',exact:true}).click();await d.getByRole('textbox',{name:'Опис',exact:true}).fill('Новий опис завдання');await d.getByRole('button',{name:'Зберегти опис',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='update')?.args.p_args).toEqual({task_id:1,version:1,description:'Новий опис завдання'})
+ await d.getByRole('button',{name:'Додати опис',exact:true}).click();await d.getByRole('textbox',{name:'Опис',exact:true}).fill('Новий опис завдання');await d.getByRole('button',{name:'Зберегти опис',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='update')?.args.p_args).toEqual({task_id:1,version:1,description:'Новий опис завдання',description_format:'markdown'})/* Stage 5 (РБ-065): rich text */
  await d.getByRole('button',{name:'Додати підзавдання',exact:true}).click();await d.getByLabel('Назва підзавдання',{exact:true}).fill('Нове підзавдання');await d.getByRole('button',{name:'Додати',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='create')?.args.p_args).toEqual({title:'Нове підзавдання',parent_task_id:1,deadline_at:null}) // Stage 4 У-038: the parent's sprint
  await d.getByRole('button',{name:'Обрати батьківське завдання',exact:true}).click();await d.getByRole('searchbox',{name:'Пошук завдань',exact:true}).fill('кухаря');await d.getByRole('option',{name:/Навчання нового кухаря/}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='set_parent')?.args.p_args).toEqual({task_id:1,version:1,parent_task_id:6})
  await d.getByRole('button',{name:'Видалити menu-draft.pdf',exact:true}).click();await page.getByRole('dialog').filter({hasText:'Видалити вкладення?'}).getByRole('button',{name:'Видалити',exact:true}).click();await expect.poll(()=>calls.find(c=>c.args.p_action==='attachment_remove')?.args.p_args.file_id).toBe('a1a1a1a1-0000-4000-8000-000000000001')
@@ -177,7 +177,7 @@ test('deep links: invalid ids are ignored, denied tasks show an error, switching
  const calls=await setup(page,{deniedTask:77});const d=page.getByRole('dialog')
  for(const bad of ['abc','0','-3','1.5','99999999999999999999']){await page.goto(`/?task=${bad}`);await expect(page.getByRole('navigation',{name:'Розділи роботи'})).toBeVisible();await expect(d).toHaveCount(0)}
  expect(calls.filter(c=>c.name==='tasks_details')).toHaveLength(0)
- await page.goto('/?task=77');await expect(d).toHaveCount(1);await expect(d.getByRole('alert').filter({hasText:'Немає дозволу на цю дію або дані.'}).first()).toBeVisible()
+ await page.goto('/?task=77');await expect(d).toHaveCount(1);await expect(d.getByText('Завдання недоступне',{exact:true})).toBeVisible();await expect(d.getByText(/Завдання #77 не знайдено або у вас немає до нього доступу/)).toBeVisible() // РБ-075: a clear state, never the data
  await expect(d.getByRole('heading',{name:'Запуск нової позиції в меню'})).toHaveCount(0)
  await d.locator('.tk-modal-close').click();await expect.poll(()=>new URL(page.url()).searchParams.get('task')).toBeNull()
  await page.goto('/?task=1&lang=x');await expect(d.getByRole('heading',{name:'Запуск нової позиції в меню'})).toBeVisible();expect(new URL(page.url()).searchParams.get('lang')).toBe('x')
@@ -230,7 +230,7 @@ async function audit(page,scope){
   const fields=[...root.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea')].filter(visible)
   return {md:[...new Set(md)],fieldMin:Math.min(...fields.map(e=>e.getBoundingClientRect().height),99),
    legacy:[...root.querySelectorAll('button,input,select,textarea')].filter(visible).filter(e=>getComputedStyle(e).borderTopColor===legacy).map(e=>e.outerHTML.slice(0,80)),
-   nativeButtons:[...root.querySelectorAll('button:not(.tk-btn)')].filter(visible).filter(e=>!e.closest('.tk-tabs,.tk-menu-items,.tk-popover-panel,[role=listbox],.task-tree,.tk-pagination,.tk-segment')&&!e.matches('[role],.tk-modal-close,.task-attachment-name,.task-subtask-title,.task-checklist-text,.task-section-toggle,.work-notification,.tk-menu-item,.tk-language select')).map(e=>e.className+'|'+(e.textContent||'').trim().slice(0,20)),
+   nativeButtons:[...root.querySelectorAll('button:not(.tk-btn)')].filter(visible).filter(e=>!e.closest('.tk-tabs,.tk-menu-items,.tk-popover-panel,[role=listbox],.task-tree,.tk-pagination,.tk-segment,.tk-rich-toolbar')&&!e.matches('[role],.tk-modal-close,.task-attachment-name,.task-subtask-title,.task-checklist-text,.task-section-toggle,.work-notification,.tk-menu-item,.tk-language select,.tk-dept-chip-remove,.tk-rich-attachment,.work-timer')).map(e=>e.className+'|'+(e.textContent||'').trim().slice(0,20)),
    overflow:document.documentElement.scrollWidth>innerWidth}
  },scope)
 }
@@ -259,7 +259,7 @@ test('bulk delete: parents cascade, one request per selected root, partial failu
  await page.getByRole('button',{name:'Розгорнути: Запуск нової позиції в меню',exact:true}).click()
  for(const name of ['Запуск нової позиції в меню','Розробка концепції','Провести інвентаризацію','Навчання нового кухаря'])await page.getByLabel(`Вибрати: ${name}`,{exact:true}).check()
  await expect(page.getByRole('region',{name:'Дії з вибраними завданнями'})).toContainText('Вибрано: 4')
- await page.getByRole('button',{name:'Видалити вибрані',exact:true}).click()
+ await page.getByRole('region',{name:'Дії з вибраними завданнями'}).getByRole('button',{name:'Видалити',exact:true}).click() // РБ-074 bar
  const confirm=page.getByRole('dialog').filter({hasText:'Видалити вибрані завдання?'})
  await expect(confirm).toContainText('Буде видалено завдань: 3 разом з усіма їхніми підзавданнями')
  await confirm.getByRole('button',{name:'Видалити',exact:true}).dblclick()

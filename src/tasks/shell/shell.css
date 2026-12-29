@@ -109,13 +109,21 @@ body.work-module-active > #root > .language-switcher {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
+/* «Мова» stays on one line with its field (it used to drop under the field and push the header wider) */
 .work-header .tk-language {
+  flex: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   padding: 0;
   gap: 8px;
-  margin-right: 4px;
+  margin-right: 2px;
+}
+@media (max-width: 1280px) {
+  /* the field keeps its accessible name «Мова»; the visible caption gives way to the timer */
+  .work-header .tk-language-label { display: none; }
 }
 /* Thin separator between the module actions and the account menu. */
 .work-header-divider {
@@ -339,7 +347,7 @@ body.work-module-active > #root > .language-switcher {
     display: none;
   }
   .work-header-actions {
-    gap: 2px;
+    gap: 6px;
   }
   .work-header-divider {
     display: none;
@@ -353,9 +361,8 @@ body.work-module-active > #root > .language-switcher {
   }
   .work-shell .work-header .tk-language select {
     min-height: 32px;
-    padding: 2px 4px;
+    padding: 2px 6px;
     font-size: 12px;
-    max-width: 92px;
   }
   .work-shell .work-admin-button {
     width: 32px;
